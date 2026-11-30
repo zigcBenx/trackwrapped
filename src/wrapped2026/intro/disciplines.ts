@@ -1,0 +1,61 @@
+import type { DisciplineScene } from './engine'
+import { createLongJump } from './scenes/longJump'
+import { createRace } from './scenes/race'
+
+export interface DisciplineIntro {
+  /** Big title on the final card; "\n" breaks lines, e.g. "LONG\nJUMP" */
+  label: string
+  tagline: string
+  create(): DisciplineScene
+}
+
+const MEN_HURDLES = { count: 10, first: 13.72, spacing: 9.14, height: 1.067 }
+const WOMEN_HURDLES = { count: 10, first: 13.0, spacing: 8.5, height: 0.838 }
+
+// Keyed by URL slug. Disciplines without a dedicated intro yet fall back to the 100m.
+const INTROS: Record<string, DisciplineIntro> = {
+  '60m': { label: '60M', tagline: 'Sixty metres. One whole season.', create: () => createRace({ distance: 60 }) },
+  '100m': { label: '100M', tagline: 'Ten seconds. One whole season.', create: () => createRace({ distance: 100 }) },
+  '200m': {
+    label: '200M',
+    tagline: 'One bend. One whole season.',
+    create: () => createRace({ distance: 200, bend: true }),
+  },
+  '110mh': {
+    label: '110MH',
+    tagline: 'Ten hurdles. One whole season.',
+    create: () => createRace({ distance: 110, hurdles: MEN_HURDLES }),
+  },
+  '100mh': {
+    label: '100MH',
+    tagline: 'Ten hurdles. One whole season.',
+    create: () => createRace({ distance: 100, hurdles: WOMEN_HURDLES }),
+  },
+  'long-jump': { label: 'LONG\nJUMP', tagline: 'One leap. One whole season.', create: createLongJump },
+}
+
+const ALIASES: Record<string, string> = {
+  '60': '60m',
+  '100': '100m',
+  '200': '200m',
+  '110h': '110mh',
+  '110hurdles': '110mh',
+  '110mhurdles': '110mh',
+  '100h': '100mh',
+  '100hurdles': '100mh',
+  '100mhurdles': '100mh',
+  longjump: 'long-jump',
+  lj: 'long-jump',
+}
+
+export const DEFAULT_INTRO = '100m'
+
+/** Accepts a slug ("110mh"), a World Athletics name ("110 Metres Hurdles") or code ("100") */
+export function resolveIntro(discipline: string | undefined): DisciplineIntro {
+  const raw = (discipline ?? '').toLowerCase().trim()
+  const key = raw.replace(/\s*metres?\s*/g, 'm').replace(/[\s.]+/g, '')
+  const compact = key.replace(/-/g, '').replace(/m(?=hurdles)/, '')
+  return INTROS[raw] ?? INTROS[key] ?? INTROS[ALIASES[compact] ?? ''] ?? INTROS[ALIASES[key] ?? ''] ?? INTROS[DEFAULT_INTRO]!
+}
+
+export const availableIntros = Object.keys(INTROS)

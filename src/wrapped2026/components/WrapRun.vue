@@ -1,0 +1,1771 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { createIntroPlayer, type IntroPlayer } from '../intro/engine'
+import { clamp01, easeOutCubic, easeOutExpo, fadeWindow, lerp, progress } from '../intro/math'
+import { createSprintWrap, type SprintWrap } from '../wrap/sprintWrap'
+import { createStadiumAudio } from '../wrap/audio'
+import { reactionTier, WORLD_CLASS_REACTION, type WrapStats } from '../wrap/stats'
+import { cardBlob, renderCard, shareCard, shareCards, type CardKind } from '../wrap/shareCards'
+import { SEASON } from '../config/season'
+import { ensureFonts } from '../wrap/draw'
+import { createPhotoFinish } from '../wrap/photoFinish'
+import { readingMs, storyRuns, type Chapter } from '../wrap/story'
+import { funFacts } from '../wrap/funFacts'
+import SpotifyDock from './SpotifyDock.vue'
+import WrapOnboarding from './WrapOnboarding.vue'
+import { ACTION, type WrapEvent } from '../wrap/events'
+
+/*
+ * The interactive 100m wrap:
+ *   tap to enter → cinematic intro → SET (heartbeat) → the gun fires at a random moment, your tap launches you
+ *   → freeze-frame: your reaction vs your race-day best and world class → the race runs on by itself,
+ *   slowing to bullet time at each holographic stat gate (a tap skips ahead) → tap to dip at the line
+ *   (photo finish against your nemesis) → title card → share cards
+ */
+
+const props = defineProps<{
+  stats: WrapStats
+  event: WrapEvent
+  /** Someone else's reaction time to beat, from a challenge link */
+  challenge?: { from: string; reaction: number }
+}>()
+
+type Phase = 'enter' | 'intro' | 'hold' | 'gun' | 'penalty' | 'run' | 'dip' | 'finish' | 'share'
+
+const phase = ref<Phase>('enter')
+const reaction = ref<number | null>(null)
+const falseStarts = ref(0)
+const waiting = ref(false)
+/** Which stop the race is paused at: the reaction reveal or a stat gate */
+const stopKind = ref<string | null>(null)
+const holdMs = ref(0)
+/** The chapter being told at the current stop */
+const chapter = shallowRef<Chapter | null>(null)
+const captionWords = computed(() => {
+  if (!chapter.value) return []
+  // Word by word, so the caption can be revealed like subtitles. A word can mix styles
+  // ("*sees*." is a highlight plus a full stop), so each word is a group of styled pieces.
+  const words: Array<{ parts: Array<{ text: string; hi: boolean }>; delay: number; space: boolean }> = []
+  let open = false
+  for (const run of storyRuns(chapter.value.story)) {
+    for (const piece of run.text.split(/(\s+)/).filter(Boolean)) {
+      if (/^\s+$/.test(piece)) {
+        open = false
+        if (words.length) words[words.length - 1]!.space = true
+      } else if (open) {
+        words[words.length - 1]!.parts.push({ text: piece, hi: run.hi })
+      } else {
+        words.push({ parts: [{ text: piece, hi: run.hi }], delay: words.length * 55, space: false })
+        open = true
+      }
+    }
+  }
+  return words
+})
+const dipPrompt = ref(false)
+const gunFlash = ref(false)
+const result = ref<{ title: string; detail: string; won: boolean } | null>(null)
+const cards = shallowRef<Array<{ kind: CardKind; label: string; url: string; blob: Blob }>>([])
+/** The card in the middle of the deck */
+const activeCard = ref(0)
+const deck = ref<HTMLElement>()
+/** The broadcast profile the start-list sweep stops on */
+const profileOn = ref(false)
+const facts = funFacts(props.stats)
+const profileMs = 2200 + facts.length * 1800
+const muted = ref(false)
+/** The Spotify soundtrack, when the player added one */
+const spotify = ref<InstanceType<typeof SpotifyDock>>()
+const sharing = ref<string | null>(null)
+/** Where the story stops sit on the progress bar, in % */
+const ticks = ref<Array<{ at: number; mood: string }>>([])
+
+const canvas = ref<HTMLCanvasElement>()
+const callEls: HTMLElement[] = []
+const eyebrow = ref<HTMLElement>()
+const title = ref<HTMLElement>()
+const subtitle = ref<HTMLElement>()
+const tagline = ref<HTMLElement>()
+const resultEl = ref<HTMLElement>()
+const progressDot = ref<HTMLElement>()
+
+const audio = createStadiumAudio()
+const photo = createPhotoFinish()
+/** The photo-finish print, once captured */
+const photoUrl = ref<string | null>(null)
+let photoCanvas: HTMLCanvasElement | null = null
+let wrap: SprintWrap | null = null
+let player: IntroPlayer | null = null
+let lastT = 0
+let checkpointIndex = 0
+let waitingSince = 0
+let lastBeat = 0
+let lastStride = 0
+
+/** Where the race pauses in bullet time, and for how long (real ms) before it runs on by itself */
+interface Stop {
+  kind: string
+  time: number
+  /** Seconds of race time over which it eases into bullet time */
+  ease: number
+  hold: number
+  chapter?: Chapter
+}
+let stops: Stop[] = []
+let gunAt = 0
+let dipped = false
+let gunTimer = 0
+let heartbeatTimer = 0
+let autoLaunchTimer = 0
+let penaltyTimer = 0
+let profileDone = false
+let profileSince = 0
+/** Timers for sounds that follow an animation (profile facts, cards dealt) */
+const cueTimers: number[] = []
+const cue = (ms: number, fn: () => void) => cueTimers.push(window.setTimeout(fn, ms))
+
+const event = props.event
+const kind = event.kind
+const action = ACTION[kind]
+const label = event.title
+const titleSize = `min(${Math.min(24, 86 / (label.length * 0.8)).toFixed(1)}vw, 14vh, 10rem)`
+/** Runs: "On your marks" / "Set". The runway: "On the runway" / "Ready" */
+const callTexts = kind === 'run' ? ['On your marks', 'Set'] : ['On the runway', 'Ready']
+/** The skill card for jumps and throws: how the takeoff or release went */
+let skill: { label: string; value: string; tier: string } | null = null
+let clapTimer = 0
+
+const vibrate = (pattern: number | number[]) => navigator.vibrate?.(pattern)
+
+function style(el: HTMLElement | undefined, opacity: number, transform = '', blur = 0) {
+  if (!el) return
+  el.style.opacity = String(opacity)
+  el.style.transform = transform
+  el.style.filter = blur > 0.05 ? `blur(${blur}px)` : ''
+}
+
+// ---- Start
+
+function enterHold() {
+  phase.value = 'hold'
+  // "Set": the stadium holds its breath, and so does the music
+  spotify.value?.hush()
+  player?.setRate(0.012)
+  if (kind !== 'run') {
+    // The runway: the crowd claps you in, faster and faster, until you go
+    let gap = 760
+    const clap = () => {
+      audio.clap()
+      gap = Math.max(300, gap * 0.9)
+      clapTimer = window.setTimeout(clap, gap)
+    }
+    clap()
+    return
+  }
+  audio.heartbeat()
+  heartbeatTimer = window.setInterval(() => audio.heartbeat(), 850)
+  // Unpredictable, like a real starter
+  gunTimer = window.setTimeout(fireGun, 1300 + Math.random() * 1500)
+}
+
+function fireGun() {
+  if (!wrap || !player) return
+  const T = wrap.race.timeline
+  clearInterval(heartbeatTimer)
+  phase.value = 'gun'
+  audio.gun()
+  gunAt = performance.now()
+  gunFlash.value = false
+  requestAnimationFrame(() => (gunFlash.value = true))
+  // Hold on the gun until the player reacts
+  player.seek(T.gun - 0.002)
+  player.setRate(0)
+  autoLaunchTimer = window.setTimeout(() => launch(null), 2000)
+}
+
+function launch(seconds: number | null) {
+  if (!wrap || !player) return
+  clearTimeout(autoLaunchTimer)
+  clearTimeout(clapTimer)
+  reaction.value = seconds
+  phase.value = 'run'
+  checkpointIndex = 0
+  player.seek(wrap.race.timeline.gun)
+  player.setRate(1)
+  // The walk-out song drops with your first stride (inside the tap, so phones allow the audio)
+  spotify.value?.drop()
+  audio.whoosh()
+  vibrate(40)
+}
+
+function falseStart() {
+  if (!wrap || !player) return
+  clearTimeout(gunTimer)
+  clearTimeout(autoLaunchTimer)
+  clearInterval(heartbeatTimer)
+  audio.whistle()
+  vibrate(200)
+  falseStarts.value++
+  phase.value = 'penalty'
+  player.setRate(0)
+  penaltyTimer = window.setTimeout(() => {
+    player?.seek(wrap!.race.timeline.set + 0.6)
+    enterHold()
+  }, 1700)
+}
+
+// ---- The start list: the camera rests on your lane and the commentator reads your profile
+
+function openProfile() {
+  if (!player) return
+  profileOn.value = true
+  profileSince = performance.now()
+  player.setRate(0.012)
+  // The home crowd sees you on the big screen
+  audio.roar(0.55, 3.2)
+  vibrate([20, 50, 20])
+  facts.forEach((_, i) => cue(700 + i * 650, () => profileOn.value && audio.blip(i * 2)))
+}
+
+function closeProfile() {
+  profileOn.value = false
+  profileDone = true
+  player?.setRate(1)
+  audio.whoosh()
+}
+
+// ---- Run
+
+function advance() {
+  waiting.value = false
+  stopKind.value = null
+  chapter.value = null
+  checkpointIndex++
+  audio.whoosh()
+  vibrate(25)
+  if (checkpointIndex >= stops.length) phase.value = 'dip'
+}
+
+const reactionReveal = computed(() => {
+  const seconds = reaction.value
+  const raceDay = props.stats.raceReaction
+  let verdict = ''
+  if (seconds !== null && raceDay) {
+    const diff = seconds - raceDay.seconds
+    verdict =
+      Math.abs(diff) < 0.0005
+        ? 'Exactly your race-day best'
+        : diff < 0
+          ? `${Math.abs(diff).toFixed(3)}s faster than you on race day`
+          : `${diff.toFixed(3)}s slower than you on race day`
+  }
+  return { seconds, raceDay, verdict }
+})
+
+/** Jumps and throws: the takeoff at the board, or the release at the line */
+function judgeField(tapTime: number) {
+  if (!wrap) return
+  const jump = kind === 'jump'
+  const T = wrap.race.timeline
+  const sb = Number.parseFloat(props.stats.seasonBest) || (jump ? 6.5 : 55)
+  const scale = jump ? { perfect: 0.06, good: 0.04, edge: 0.03, rate: 3, max: 0.8 } : { perfect: 0.8, good: 0.5, edge: 0.3, rate: 40, max: 15 }
+  const error = Number.isFinite(tapTime) ? tapTime - T.cross : Infinity
+  const word = jump ? 'takeoff' : 'release'
+  let grade: string
+  let tier: string
+  let mark = sb
+  let foul = false
+  if (!Number.isFinite(error)) {
+    grade = jump ? 'No jump' : 'No throw'
+    tier = 'NO ' + (jump ? 'JUMP' : 'THROW')
+    foul = true
+  } else if (error > 0.05) {
+    grade = jump ? 'Over the board' : 'Over the line'
+    tier = 'FOUL'
+    foul = true
+  } else if (error >= -0.05) {
+    grade = `Perfect ${word}`
+    tier = 'PERFECT'
+    mark = sb + scale.perfect
+  } else if (error >= -0.12) {
+    grade = `Good ${word}`
+    tier = 'GOOD'
+    mark = sb + scale.good
+  } else {
+    const lost = Math.min(scale.max, (Math.abs(error) - 0.05) * scale.rate)
+    mark = sb - lost
+    grade = jump ? `Took off early` : 'Released early'
+    tier = jump ? `${Math.round(lost * 100)} CM EARLY` : 'TOO EARLY'
+  }
+  const nemesis = props.stats.nemesis
+  const surname = nemesis?.name.split(' ').slice(-1)[0] ?? ''
+  const rival = nemesis ? { name: surname, mark: sb + scale.edge } : { name: 'SB', mark: sb }
+  const won = !foul && mark > rival.mark
+  wrap.setOutcome({ mark: foul ? sb * (jump ? 0.92 : 0.88) : mark, foul, rival })
+  result.value = {
+    won,
+    title: foul ? 'Red flag' : nemesis ? (won ? 'Rematch won' : `${surname.toUpperCase()} takes it`) : won ? 'New season best' : 'Your SB holds',
+    detail: foul ? `${grade} · foul` : `${grade} · ${mark.toFixed(2)} m`,
+  }
+  skill = { label: jump ? 'My takeoff' : 'My release', value: tier, tier: grade }
+  return { foul, mark, won }
+}
+
+function judgeDip(tapTime: number | null) {
+  if (!wrap || dipped) return
+  if (kind !== 'run') {
+    dipped = true
+    dipPrompt.value = false
+    const outcome = judgeField(tapTime ?? Number.NaN)
+    photo.snap()
+    if (tapTime !== null) vibrate(outcome?.won ? 60 : 30)
+    photo.stop()
+    photoCanvas = photo.compose({
+      heading: kind === 'jump' ? 'TAKEOFF' : 'RELEASE',
+      name: props.stats.athleteName,
+      discipline: event.key,
+      mark: outcome && !outcome.foul ? outcome.mark.toFixed(2) : props.stats.seasonBest,
+      verdict: result.value?.title ?? '',
+    })
+    photoUrl.value = photoCanvas?.toDataURL('image/jpeg', 0.9) ?? null
+    return
+  }
+  dipped = true
+  dipPrompt.value = false
+  const T = wrap.race.timeline
+  const error = tapTime === null ? Infinity : tapTime - T.cross
+  let grade: string
+  let margin: number
+  if (Math.abs(error) <= 0.05) {
+    grade = 'Perfect dip'
+    margin = -0.03
+  } else if (Math.abs(error) <= 0.12) {
+    grade = 'Good dip'
+    margin = -0.01
+  } else if (tapTime === null) {
+    grade = 'No dip'
+    margin = 0.04
+  } else {
+    grade = error < 0 ? 'Dipped too early' : 'Dipped too late'
+    margin = 0.02
+  }
+  wrap.setPhotoFinish(margin)
+  photo.snap()
+  const won = margin < 0
+  const nemesis = props.stats.nemesis?.name.split(' ')[0]!.toUpperCase()
+  result.value = {
+    won,
+    title: nemesis ? (won ? 'Rematch won' : `${nemesis} takes it`) : won ? 'You beat your SB' : 'Your SB holds',
+    detail: `${grade} · by ${Math.abs(margin).toFixed(2)}s`,
+  }
+  if (tapTime !== null) vibrate(won ? 60 : 30)
+
+  // Print the photo finish and switch the camera off straight away
+  photo.stop()
+  photoCanvas = photo.compose({
+    name: props.stats.athleteName,
+    discipline: event.key,
+    mark: props.stats.seasonBest,
+    verdict: result.value.title,
+  })
+  photoUrl.value = photoCanvas?.toDataURL('image/jpeg', 0.9) ?? null
+}
+
+// ---- Share
+
+async function startShare() {
+  if (!player) return
+  phase.value = 'share'
+  const background = await player.snapshot()
+  const input = { stats: props.stats, reaction: reaction.value, background, photo: photoCanvas, skill }
+  const moment = kind === 'jump' ? 'Takeoff' : kind === 'throw' ? 'Release' : 'Photo finish'
+  const kinds: Array<[CardKind, string]> = [
+    ...(photoCanvas ? ([['photofinish', moment]] as Array<[CardKind, string]>) : []),
+    ['seconds', 'Your season'],
+    ['tour', 'The tour'],
+    ['nemesis', props.stats.nemesis ? 'Nemesis' : 'The field'],
+    ['reaction', kind === 'run' ? 'Reaction' : moment],
+    ['archetype', 'Athlete type'],
+  ]
+  const rendered = []
+  for (const [kind, name] of kinds) {
+    const blob = await cardBlob(renderCard(kind, input))
+    rendered.push({ kind, label: name, blob, url: URL.createObjectURL(blob) })
+  }
+  cards.value = rendered
+  activeCard.value = 0
+  // Dealt onto the table one by one, with a flick each
+  audio.whoosh()
+  rendered.forEach((_, i) => cue(260 + i * 120, () => audio.blip(i)))
+}
+
+/** Which card sits in the middle of the deck */
+function onDeckScroll() {
+  const el = deck.value
+  const first = el?.firstElementChild as HTMLElement | null
+  if (!el || !first) return
+  const step = first.offsetWidth + 14
+  activeCard.value = Math.max(0, Math.min(cards.value.length - 1, Math.round(el.scrollLeft / step)))
+}
+
+function focusCard(i: number) {
+  const el = deck.value
+  const first = el?.firstElementChild as HTMLElement | null
+  if (!el || !first) return
+  if (i === activeCard.value) {
+    void share(cards.value[i]!)
+    return
+  }
+  el.scrollTo({ left: i * (first.offsetWidth + 14), behavior: 'smooth' })
+}
+
+async function shareAll() {
+  sharing.value = 'all'
+  await shareCards(
+    cards.value.map((card) => ({ blob: card.blob, name: `trackwrapped-${card.kind}` })),
+    `My ${SEASON} season, wrapped: ${location.origin}`,
+  )
+  sharing.value = null
+}
+
+function challengeUrl() {
+  const url = new URL('/wrap', location.origin)
+  if (props.stats.athleteId) url.searchParams.set('athlete', String(props.stats.athleteId))
+  if (reaction.value !== null) url.searchParams.set('challenge', reaction.value.toFixed(3))
+  url.searchParams.set('from', props.stats.athleteName.split(' ')[0]!)
+  return url.toString()
+}
+
+async function share(card: { kind: CardKind; blob: Blob }) {
+  sharing.value = card.kind
+  const text =
+    card.kind === 'reaction' && reaction.value !== null
+      ? `Beat my ${reaction.value.toFixed(3)}s reaction: ${challengeUrl()}`
+      : `My ${SEASON} season, wrapped: ${location.origin}`
+  await shareCard(card.blob, `trackwrapped-${card.kind}`, text)
+  sharing.value = null
+}
+
+// ---- Input
+
+function onTap(event: PointerEvent) {
+  if (!wrap || !player) return
+  const T = wrap.race.timeline
+  const t = player.time
+  switch (phase.value) {
+    case 'intro':
+      // Returning players can skip: to the start list, to their own lane, then to the blocks
+      if (profileOn.value) closeProfile()
+      else if (T.sweep && t < T.sweep.start) player.seek(T.sweep.start)
+      else if (T.profile !== null && !profileDone && t < T.profile) player.seek(T.profile - 0.35)
+      else if (t < T.marks - 0.4) player.seek(T.marks - 0.4)
+      break
+    case 'hold':
+      // Runs: too early is a false start. The runway: your tap is the start
+      if (kind === 'run') falseStart()
+      else launch(null)
+      break
+    case 'gun': {
+      const seconds = (event.timeStamp - gunAt) / 1000
+      // The rulebook: reacting faster than 0.100s is anticipation, not reaction
+      if (seconds < 0.1) falseStart()
+      else launch(seconds)
+      break
+    }
+    case 'run':
+      // The race runs on by itself; a tap only skips the rest of a pause
+      if (waiting.value) advance()
+      break
+    case 'dip':
+      if (t >= T.cross - 0.5) judgeDip(t)
+      break
+  }
+}
+
+/** Onboarding asks for the camera in context, then lets it go again until the race */
+async function requestCamera() {
+  const granted = await photo.start()
+  photo.stop()
+  return granted
+}
+
+/** The last onboarding tap: it unlocks sound and (already allowed) turns the camera on */
+async function enterStadium(withCamera: boolean) {
+  if (!player || phase.value !== 'enter') return
+  audio.unlock()
+  audio.setMuted(muted.value)
+  // Asked here, inside the tap: browsers only open the camera on a user gesture
+  if (withCamera) void photo.start()
+  phase.value = 'intro'
+  player.freeze(null)
+  player.seek(0)
+  player.setRate(1)
+}
+
+function toggleMute() {
+  muted.value = !muted.value
+  audio.setMuted(muted.value)
+}
+
+// ---- Per frame
+
+const crossed = (from: number, to: number, at: number) => from < at && to >= at
+
+function onFrame(t: number) {
+  if (!wrap || !player) return
+  const T = wrap.race.timeline
+
+  // Sound cues tied to the scene's timeline (not when a skip jumps over them)
+  if (t > lastT && t - lastT < 0.25) {
+    for (let bank = 0; bank < 5; bank++) if (crossed(lastT, t, T.flood + bank * 0.26)) audio.clunk()
+    // The lanes shoot down the track, then their numbers light up one by one
+    if (crossed(lastT, t, T.lanes)) audio.zoom()
+    for (let lane = 0; lane < 8; lane++) if (crossed(lastT, t, T.lanes + 0.9 + lane * 0.06)) audio.blip(lane)
+    for (const checkpoint of wrap.checkpoints) if (crossed(lastT, t, checkpoint.passTime)) audio.shatter()
+    // The whole stadium erupts as you cross the line
+    if (crossed(lastT, t, T.cross)) audio.roar(1, 6.5)
+  }
+  lastT = t
+  // The murmur follows the stands: hushed on "set", quiet in the lows, empty in the quiet months
+  audio.setCrowd(wrap.crowdNoise())
+
+  // The sweep rests on your lane: bullet time while your profile is read
+  if (phase.value === 'intro' && T.profile !== null && !profileDone && t >= T.profile) {
+    if (!profileOn.value) openProfile()
+    else if (performance.now() - profileSince > profileMs) closeProfile()
+  }
+
+  // Footsteps follow the camera along the track, so they slow down with bullet time by themselves
+  if (t > T.gun && t < T.cross + 0.6) {
+    const stride = Math.floor(wrap.race.sAt(t) / 2.2)
+    if (stride !== lastStride) {
+      if (stride > lastStride) audio.step()
+      lastStride = stride
+    }
+  }
+
+  if (phase.value === 'intro' && t >= T.set + 0.6) enterHold()
+
+  if (phase.value === 'run') {
+    const stop = stops[checkpointIndex]
+    if (!stop) phase.value = 'dip'
+    else if (t < stop.time - stop.ease) player.setRate(1)
+    else if (t < stop.time) player.setRate(lerp(0.012, 1, (stop.time - t) / stop.ease))
+    else {
+      // Bullet time while the stop is read, then the race runs on by itself
+      player.setRate(0.012)
+      if (!waiting.value) {
+        waiting.value = true
+        stopKind.value = stop.kind
+        chapter.value = stop.chapter ?? null
+        holdMs.value = stop.hold
+        waitingSince = performance.now()
+        const mood = stop.chapter?.mood
+        if (mood === 'high') {
+          audio.rise()
+          // The season best brings the house down; the other highs get a cheer
+          if (stop.kind === 'bestday') audio.roar(1, 5)
+          else audio.roar(0.45, 3)
+          vibrate([30, 60, 30])
+        } else if (mood === 'low') {
+          audio.sink()
+          vibrate(160)
+        } else if (mood === 'quiet') audio.hush()
+        else if (stop.kind !== 'reaction') audio.ping()
+        lastBeat = 0
+      } else if (performance.now() - waitingSince > stop.hold) {
+        advance()
+      }
+      // Time stands still; only your heart keeps going. It sinks in the lows and races towards the end.
+      const beat = stop.chapter?.mood === 'low' || stop.chapter?.mood === 'quiet' ? 1250 : 980 - checkpointIndex * 45
+      if (waiting.value && performance.now() - lastBeat > beat) {
+        audio.slowHeartbeat()
+        lastBeat = performance.now()
+      }
+    }
+  }
+
+  // The photo-finish streak records while you dip toward the line
+  if (photo.active && (phase.value === 'dip' || phase.value === 'finish') && t >= T.cross - 0.45 && !photo.captured) photo.sample()
+
+  if (phase.value === 'dip') {
+    if (t < T.cross - 0.45) player.setRate(1)
+    else if (t < T.cross + 0.25) {
+      player.setRate(0.3)
+      dipPrompt.value = !dipped
+    } else {
+      if (!dipped) judgeDip(null)
+      player.setRate(1)
+      phase.value = 'finish'
+    }
+  }
+
+  if (phase.value === 'finish' && t >= T.settled - 0.1) void startShare()
+
+  // ---- Overlay
+  const calls = [
+    { at: T.marks, until: T.set - 0.05 },
+    { at: T.set, until: T.gun },
+  ]
+  calls.forEach((call, i) => {
+    const visible = phase.value === 'penalty' ? 0 : fadeWindow(t, call.at, call.until, 0.25, 0.08)
+    const spread = easeOutCubic(progress(t, call.at, call.at + 0.9))
+    style(callEls[i], visible, `scale(${1.08 - spread * 0.08})`)
+    callEls[i]?.style.setProperty('letter-spacing', `${0.5 - spread * 0.18}em`)
+  })
+
+  const start = wrap.race.sAt(T.gun)
+  const fraction = t <= T.gun ? 0 : clamp01((wrap.race.sAt(t) - start) / (wrap.race.finishS - start))
+  if (progressDot.value) progressDot.value.style.left = `${fraction * 100}%`
+
+  // The verdict: at the line for runs, once it lands for jumps and throws
+  const verdictAt = ('land' in T ? (T as { land: number }).land : T.cross) + 0.35
+  const visibleResult = fadeWindow(t, verdictAt, T.title - 0.05, 0.2, 0.25)
+  style(resultEl.value, visibleResult, `scale(${1.15 - easeOutExpo(progress(t, verdictAt, verdictAt + 0.35)) * 0.15})`)
+
+  const appear = (offset: number, length = 0.45) => easeOutExpo(progress(t, T.title + offset, T.title + offset + length))
+  const slam = appear(0.1, 0.5)
+  style(eyebrow.value, appear(0), `translateY(${(1 - appear(0)) * 12}px)`)
+  style(title.value, clamp01(slam * 1.6), `scale(${1.4 - slam * 0.4})`, (1 - slam) * 14)
+  style(subtitle.value, appear(0.3), `translateY(${(1 - appear(0.3)) * 24}px)`, (1 - appear(0.3)) * 6)
+  style(tagline.value, appear(0.6, 0.8), `translateY(${(1 - appear(0.6, 0.8)) * 10}px)`)
+}
+
+onMounted(async () => {
+  try {
+    muted.value = localStorage.getItem('tw-muted') === '1'
+  } catch {
+    // Storage can be unavailable (private mode); sound simply defaults to on
+  }
+  await ensureFonts()
+  if (!canvas.value) return
+  wrap = createSprintWrap(props.stats, event)
+  const T = wrap.race.timeline
+  stops = [
+    // Freeze-frame just out of the blocks for the reaction reveal
+    // Runs: a freeze-frame just out of the blocks for the reaction reveal
+    ...(kind === 'run' ? [{ kind: 'reaction', time: Math.min(T.gun + 0.35, wrap.checkpoints[0]!.time - 0.45), ease: 0.12, hold: 3600 }] : []),
+    ...wrap.checkpoints.map((checkpoint) => ({
+      kind: checkpoint.kind,
+      time: checkpoint.time,
+      ease: 0.3,
+      hold: readingMs(checkpoint.chapter.story),
+      chapter: checkpoint.chapter,
+    })),
+  ]
+  const start = wrap.race.sAt(T.gun)
+  ticks.value = wrap.checkpoints.map((checkpoint) => ({
+    at: ((checkpoint.s - start) / (wrap!.race.finishS - start)) * 100,
+    mood: checkpoint.chapter.mood,
+  }))
+  player = createIntroPlayer(canvas.value, wrap.scene, onFrame)
+  player.freeze(0)
+})
+
+onBeforeUnmount(() => {
+  try {
+    localStorage.setItem('tw-muted', muted.value ? '1' : '0')
+  } catch {
+    // ignore
+  }
+  for (const timer of [gunTimer, autoLaunchTimer, penaltyTimer, clapTimer, ...cueTimers]) clearTimeout(timer)
+  clearInterval(heartbeatTimer)
+  for (const card of cards.value) URL.revokeObjectURL(card.url)
+  player?.dispose()
+  audio.dispose()
+})
+</script>
+
+<template>
+  <div class="wrap" @pointerdown="onTap" @contextmenu.prevent>
+    <canvas ref="canvas" class="stage" />
+
+    <!-- Progress along the 100m: the track is the story -->
+    <div v-if="phase !== 'enter'" class="track-progress" aria-hidden="true">
+      <span v-for="tick in ticks" :key="tick.at" class="tick" :class="tick.mood" :style="{ left: `${tick.at}%` }" />
+      <span ref="progressDot" class="dot" />
+    </div>
+
+    <button v-if="phase !== 'enter'" type="button" class="mute" :aria-label="muted ? 'Unmute' : 'Mute'" @pointerdown.stop @click="toggleMute">
+      {{ muted ? 'Sound off' : 'Sound on' }}
+    </button>
+
+    <WrapOnboarding
+      v-if="phase === 'enter'"
+      :kind="kind"
+      :request-camera="requestCamera"
+      @song="(uri) => spotify?.choose(uri)"
+      @start="enterStadium"
+    />
+
+    <!-- The camera rests on your lane: a broadcast lower third with the commentator's notes -->
+    <div v-if="profileOn" class="profile">
+      <p class="profile-eyebrow"><span class="profile-lane">{{ kind === 'run' ? 'Lane 4' : 'Runway' }}</span> {{ stats.archetype.title }}</p>
+      <ul class="facts">
+        <li v-for="(fact, i) in facts" :key="fact.label" class="fact" :style="{ animationDelay: `${700 + i * 650}ms` }">
+          <span class="fact-label">{{ fact.label }}</span>
+          <span class="fact-value">{{ fact.value }}</span>
+          <span class="fact-quip">{{ fact.quip }}</span>
+        </li>
+      </ul>
+      <div class="auto profile-auto">
+        <span class="auto-bar" :style="{ animationDuration: `${profileMs}ms` }" />
+        <p>Tap to continue</p>
+      </div>
+    </div>
+
+    <div class="calls">
+      <p :ref="(el) => (callEls[0] = el as HTMLElement)" class="call">{{ callTexts[0] }}</p>
+      <p :ref="(el) => (callEls[1] = el as HTMLElement)" class="call big">{{ callTexts[1] }}</p>
+    </div>
+
+    <div v-if="phase === 'hold' || phase === 'gun'" class="gun-prompt">
+      <span class="ring" aria-hidden="true" />
+      <p class="gun-prompt-title">{{ action.start }}</p>
+      <p class="gun-prompt-note">
+        {{
+          kind === 'run'
+            ? 'Tap anywhere · too early is a false start'
+            : kind === 'jump'
+              ? 'Then tap again right on the board'
+              : 'Then tap again to release at the line'
+        }}
+      </p>
+      <p v-if="challenge" class="challenge">Beat {{ challenge.from }}’s {{ challenge.reaction.toFixed(3) }}s</p>
+    </div>
+
+    <div class="gun-flash" :class="{ on: gunFlash }" />
+
+    <div v-if="phase === 'penalty'" class="penalty">
+      <p class="penalty-title">False start</p>
+      <p class="penalty-note">Wait for the gun</p>
+    </div>
+
+    <p v-if="reaction !== null && ['run', 'dip', 'finish'].includes(phase)" class="reaction-pill">
+      Reaction <strong>{{ reaction.toFixed(3) }}s</strong> · {{ reactionTier(reaction) }}
+      <span v-if="challenge" :class="reaction < challenge.reaction ? 'win' : 'lose'">
+        {{ reaction < challenge.reaction ? `beat ${challenge.from}` : `${challenge.from} was faster` }}
+      </span>
+    </p>
+
+    <div v-if="phase === 'run' && stopKind === 'reaction'" class="reveal">
+      <p class="eyebrow-text">Your reaction</p>
+      <p class="reveal-time">{{ reactionReveal.seconds !== null ? `${reactionReveal.seconds.toFixed(3)}s` : 'Missed it' }}</p>
+      <p class="reveal-tier">{{ reactionReveal.seconds !== null ? reactionTier(reactionReveal.seconds) : 'Asleep in the blocks' }}</p>
+      <dl class="reveal-compare">
+        <div v-if="reactionReveal.raceDay">
+          <dt>Your best race start<small>{{ reactionReveal.raceDay.competition }}</small></dt>
+          <dd>{{ reactionReveal.raceDay.seconds.toFixed(3) }}s</dd>
+        </div>
+        <div>
+          <dt>World-class</dt>
+          <dd>≈{{ WORLD_CLASS_REACTION.toFixed(3) }}s</dd>
+        </div>
+        <div v-if="challenge">
+          <dt>{{ challenge.from }}’s challenge</dt>
+          <dd>{{ challenge.reaction.toFixed(3) }}s</dd>
+        </div>
+      </dl>
+      <p v-if="reactionReveal.verdict" class="reveal-verdict">{{ reactionReveal.verdict }}</p>
+    </div>
+
+    <p v-if="phase === 'run' && waiting && chapter" :key="`caption-${checkpointIndex}`" class="caption" :class="chapter.mood">
+      <template v-for="(word, i) in captionWords" :key="i">
+        <span class="word" :style="{ animationDelay: `${word.delay}ms` }"><span v-for="(part, j) in word.parts" :key="j" :class="{ hi: part.hi }">{{ part.text }}</span></span>{{ word.space ? ' ' : '' }}
+      </template>
+    </p>
+
+    <div v-if="phase === 'run' && waiting" :key="checkpointIndex" class="auto">
+      <span class="auto-bar" :style="{ animationDuration: `${holdMs}ms` }" />
+      <p>Tap to skip</p>
+    </div>
+    <p v-if="dipPrompt" class="dip">{{ action.cue }}</p>
+
+    <div ref="resultEl" class="result" :class="{ won: result?.won }">
+      <p class="eyebrow-text">{{ kind === 'run' ? 'Photo finish' : 'The measurement' }}</p>
+      <p class="result-title">{{ result?.title }}</p>
+      <p class="result-detail">{{ result?.detail }}</p>
+      <img v-if="photoUrl" class="result-photo" :src="photoUrl" alt="Your photo finish" />
+    </div>
+
+    <header class="card">
+      <p ref="eyebrow" class="card-eyebrow">TrackWrapped {{ SEASON }}</p>
+      <!-- Long names ("LONG JUMP") shrink to fit one line -->
+      <h1 ref="title" class="card-title" :style="{ fontSize: titleSize }">{{ label }}</h1>
+      <p ref="subtitle" class="card-subtitle">Wrapped.</p>
+      <p ref="tagline" class="card-tagline">
+        {{ stats.athleteName }} · SB {{ stats.seasonBest }}
+        <span class="card-archetype">{{ stats.archetype.title }}</span>
+      </p>
+    </header>
+
+    <section v-if="phase === 'share'" class="share" @pointerdown.stop>
+      <header class="share-head">
+        <p class="eyebrow-text">Your {{ SEASON }}, wrapped</p>
+        <p class="share-title">{{ cards.length ? `${cards.length} cards for your story` : 'Printing your cards…' }}</p>
+      </header>
+      <div v-if="cards.length" ref="deck" class="deck" @scroll.passive="onDeckScroll">
+        <button
+          v-for="(card, i) in cards"
+          :key="card.kind"
+          type="button"
+          class="deck-card"
+          :class="{ active: i === activeCard }"
+          :style="{ '--i': i }"
+          :aria-label="`${card.label}: ${i === activeCard ? 'share' : 'show'}`"
+          @click="focusCard(i)"
+        >
+          <img :src="card.url" :alt="`${card.label} story card`" />
+          <span class="shine" aria-hidden="true" />
+        </button>
+      </div>
+      <div v-else class="deck-loading" aria-hidden="true"><span /><span /><span /></div>
+      <div v-if="cards.length" class="dots" aria-hidden="true">
+        <span v-for="(card, i) in cards" :key="card.kind" :class="{ on: i === activeCard }" />
+      </div>
+      <div v-if="cards.length" class="share-actions">
+        <button type="button" class="share-primary" :disabled="sharing !== null" @click="share(cards[activeCard]!)">
+          {{ sharing === cards[activeCard]?.kind ? 'Opening…' : `Share “${cards[activeCard]?.label}”` }}
+        </button>
+        <button type="button" class="share-secondary" :disabled="sharing !== null" @click="shareAll">
+          {{ sharing === 'all' ? 'Opening…' : `All ${cards.length}` }}
+        </button>
+      </div>
+      <p v-if="cards.length" class="share-hint">Swipe through · Instagram → Story</p>
+    </section>
+    <!-- Their own soundtrack: while it plays, the game's chords step aside -->
+    <SpotifyDock ref="spotify" :in-game="phase !== 'enter'" @playing="audio.setMusicMode" />
+  </div>
+</template>
+
+<style scoped>
+.wrap {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: #000;
+  color: #fff;
+  font-family: 'Archivo', system-ui, sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+.stage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+p {
+  margin: 0;
+}
+
+.eyebrow-text {
+  font-size: 0.8rem;
+  font-weight: 700;
+  font-stretch: 112%;
+  letter-spacing: 0.32em;
+  text-transform: uppercase;
+  color: var(--color-neon);
+}
+
+/* ---- HUD */
+
+.track-progress {
+  position: absolute;
+  top: max(14px, env(safe-area-inset-top));
+  left: 16px;
+  right: 16px;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 2px;
+  pointer-events: none;
+}
+
+.tick {
+  position: absolute;
+  top: -3px;
+  width: 2px;
+  height: 9px;
+  background: rgba(255, 255, 255, 0.45);
+}
+
+/* The bar doubles as the season's ups and downs */
+.tick.high {
+  top: -9px;
+  height: 12px;
+  background: var(--color-neon);
+}
+
+.tick.low {
+  top: 0;
+  height: 12px;
+  background: #ff3b4f;
+}
+
+.tick.quiet {
+  background: rgba(160, 180, 200, 0.5);
+}
+
+.dot {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 11px;
+  height: 11px;
+  margin: -5.5px 0 0 -5.5px;
+  border-radius: 50%;
+  background: var(--color-neon);
+  box-shadow: 0 0 12px var(--color-neon);
+}
+
+.mute {
+  position: absolute;
+  top: max(26px, calc(env(safe-area-inset-top) + 12px));
+  right: 16px;
+  padding: 6px 10px;
+  font: 600 0.7rem/1 'Archivo', sans-serif;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.75);
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 999px;
+}
+
+
+
+
+
+
+
+
+.result-photo {
+  justify-self: center;
+  width: min(72vw, 300px);
+  margin-top: 10px;
+  border: 1px solid rgba(125, 255, 30, 0.5);
+  border-radius: 8px;
+  box-shadow: 0 0 30px rgba(125, 255, 30, 0.25);
+}
+
+.calls {
+  position: absolute;
+  top: 24%;
+  left: 16px;
+  right: 16px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.call {
+  position: absolute;
+  inset: 0 0 auto;
+  opacity: 0;
+  font-size: clamp(0.95rem, 3.6vw, 1.5rem);
+  font-weight: 700;
+  font-stretch: 125%;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--color-neon);
+  text-shadow: 0 0 18px rgba(125, 255, 30, 0.55);
+}
+
+.call.big {
+  font-size: clamp(2.2rem, 11vw, 4.5rem);
+  font-weight: 900;
+  color: #fff;
+}
+
+.gun-prompt {
+  position: absolute;
+  bottom: max(56px, calc(env(safe-area-inset-bottom) + 40px));
+  left: 16px;
+  right: 16px;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.ring {
+  width: 56px;
+  height: 56px;
+  margin-bottom: 6px;
+  border: 2px solid var(--color-neon);
+  border-radius: 50%;
+  box-shadow: 0 0 18px rgba(125, 255, 30, 0.5);
+  animation: ring 1.2s ease-out infinite;
+}
+
+.gun-prompt-title {
+  font-size: clamp(1.1rem, 5vw, 1.6rem);
+  font-weight: 900;
+  font-stretch: 112%;
+  text-transform: uppercase;
+}
+
+.gun-prompt-note {
+  font-size: 0.75rem;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.challenge {
+  color: var(--color-neon);
+}
+
+.gun-flash {
+  position: absolute;
+  inset: 0;
+  background: #fff;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.gun-flash.on {
+  animation: flash 0.35s ease-out;
+}
+
+.penalty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  gap: 10px;
+  text-align: center;
+  background: radial-gradient(circle, rgba(255, 30, 30, 0.25), rgba(80, 0, 0, 0.6));
+  animation: shake 0.4s ease-in-out;
+}
+
+.penalty-title {
+  font-size: clamp(2.4rem, 12vw, 5rem);
+  font-weight: 900;
+  font-stretch: 112%;
+  text-transform: uppercase;
+  color: #ff3b3b;
+  text-shadow: 0 0 30px rgba(255, 40, 40, 0.7);
+}
+
+.penalty-note {
+  font-weight: 700;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+}
+
+.reaction-pill {
+  position: absolute;
+  top: max(30px, calc(env(safe-area-inset-top) + 16px));
+  left: 16px;
+  padding: 6px 12px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(125, 255, 30, 0.45);
+  border-radius: 999px;
+  pointer-events: none;
+  animation: rise 0.4s ease-out;
+}
+
+.reaction-pill strong {
+  color: var(--color-neon);
+}
+
+.reaction-pill .win {
+  color: var(--color-neon);
+}
+
+.reaction-pill .lose {
+  color: #ff6b6b;
+}
+
+.reveal {
+  position: absolute;
+  top: 16%;
+  left: 16px;
+  right: 16px;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  text-align: center;
+  pointer-events: none;
+  animation: rise 0.35s ease-out;
+}
+
+.reveal-time {
+  font-size: clamp(4rem, 22vw, 8rem);
+  line-height: 0.95;
+  font-weight: 900;
+  font-stretch: 112%;
+  letter-spacing: -0.03em;
+  color: var(--color-neon);
+  text-shadow: 0 0 34px rgba(125, 255, 30, 0.55);
+}
+
+.reveal-tier {
+  font-size: clamp(1.4rem, 7vw, 2.4rem);
+  font-weight: 900;
+  font-stretch: 112%;
+  text-transform: uppercase;
+}
+
+.reveal-compare {
+  display: grid;
+  gap: 8px;
+  width: min(100%, 360px);
+  margin: 14px 0 0;
+  padding: 12px 14px;
+  background: rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(125, 255, 30, 0.35);
+  border-radius: 12px;
+}
+
+.reveal-compare div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  text-align: left;
+}
+
+.reveal-compare dt {
+  display: grid;
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.reveal-compare small {
+  font-size: 0.7rem;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.reveal-compare dd {
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 800;
+  color: #fff;
+}
+
+.reveal-verdict {
+  margin-top: 6px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-neon);
+}
+
+/* The narrator: what the gate's number means, word by word like subtitles */
+.caption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  /* The scrim runs to the bottom edge; the text sits above the skip bar */
+  padding: 72px 24px max(116px, calc(env(safe-area-inset-bottom) + 100px));
+  margin: 0;
+  text-align: center;
+  font-size: clamp(1.15rem, 5vw, 1.45rem);
+  line-height: 1.38;
+  font-weight: 600;
+  text-wrap: balance;
+  color: #fff;
+  background: linear-gradient(to bottom, transparent, rgba(0, 0, 0, 0.7) 30%, rgba(0, 0, 0, 0.85));
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.9);
+  pointer-events: none;
+}
+
+.caption .word {
+  display: inline-block;
+  opacity: 0;
+  animation: word-in 0.32s ease-out forwards;
+}
+
+.caption .hi {
+  font-weight: 800;
+  color: var(--color-neon);
+}
+
+.caption.low .hi {
+  color: #ff4d5e;
+}
+
+.caption.quiet {
+  color: rgba(220, 230, 240, 0.85);
+}
+
+.caption.quiet .hi {
+  color: #c4d4e4;
+}
+
+.caption.high .hi {
+  text-shadow: 0 0 14px rgba(125, 255, 30, 0.7);
+}
+
+@keyframes word-in {
+  from {
+    opacity: 0;
+    filter: blur(4px);
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    filter: none;
+    transform: none;
+  }
+}
+
+.auto {
+  position: absolute;
+  bottom: max(40px, calc(env(safe-area-inset-bottom) + 24px));
+  left: 50%;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  width: 120px;
+  margin-left: -60px;
+  pointer-events: none;
+}
+
+.auto-bar {
+  display: block;
+  width: 100%;
+  height: 2px;
+  background: var(--color-neon);
+  transform-origin: left;
+  animation: fill linear forwards;
+}
+
+.auto p {
+  font-size: 0.65rem;
+  font-weight: 600;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.dip {
+  position: absolute;
+  top: 30%;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: clamp(4rem, 26vw, 10rem);
+  font-weight: 900;
+  font-stretch: 112%;
+  text-transform: uppercase;
+  color: var(--color-neon);
+  text-shadow: 0 0 40px rgba(125, 255, 30, 0.8);
+  pointer-events: none;
+  animation: pulse 0.3s ease-in-out infinite;
+}
+
+.result {
+  position: absolute;
+  top: 26%;
+  left: 16px;
+  right: 16px;
+  display: grid;
+  gap: 8px;
+  text-align: center;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.result-title {
+  font-size: clamp(2.2rem, 11vw, 4.5rem);
+  line-height: 1;
+  font-weight: 900;
+  font-stretch: 112%;
+  text-transform: uppercase;
+  color: #ff6b6b;
+}
+
+.result.won .result-title {
+  color: var(--color-neon);
+  text-shadow: 0 0 30px rgba(125, 255, 30, 0.5);
+}
+
+.result-detail {
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+/* ---- Title card */
+
+.card {
+  position: absolute;
+  top: 9%;
+  left: 16px;
+  right: 16px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.card-eyebrow,
+.card-title,
+.card-subtitle,
+.card-tagline {
+  margin: 0;
+  opacity: 0;
+}
+
+.card-eyebrow {
+  font-size: clamp(0.75rem, 2.6vw, 1rem);
+  font-weight: 600;
+  font-stretch: 112%;
+  letter-spacing: 0.32em;
+  text-transform: uppercase;
+  color: var(--color-neon);
+}
+
+.card-title {
+  margin-top: 0.15em;
+  font-size: clamp(4rem, min(24vw, 14vh), 10rem);
+  line-height: 0.9;
+  font-weight: 900;
+  font-stretch: 112%;
+  letter-spacing: -0.04em;
+}
+
+.card-subtitle {
+  font-size: clamp(2.2rem, min(12vw, 7vh), 5rem);
+  line-height: 0.95;
+  font-weight: 900;
+  font-stretch: 112%;
+  letter-spacing: -0.03em;
+  text-transform: uppercase;
+  color: var(--color-neon);
+  text-shadow: 0 0 30px rgba(125, 255, 30, 0.45);
+}
+
+.card-tagline {
+  margin-top: 0.9em;
+  font-size: clamp(0.95rem, 3.6vw, 1.2rem);
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.card-archetype {
+  display: block;
+  margin-top: 0.6em;
+  font-weight: 800;
+  font-stretch: 112%;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--color-neon);
+}
+
+/* ---- Athlete profile: the start list rests on your lane */
+
+.profile {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: grid;
+  gap: 6px;
+  padding: 64px 20px max(104px, calc(env(safe-area-inset-bottom) + 88px));
+  background: linear-gradient(to bottom, transparent, rgba(0, 0, 0, 0.78) 26%, rgba(0, 0, 0, 0.92));
+  pointer-events: none;
+}
+
+.profile-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  font-stretch: 112%;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.75);
+  animation: slide-in 0.45s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+
+.profile-lane {
+  padding: 4px 8px;
+  color: #000;
+  background: var(--color-neon);
+  border-radius: 4px;
+  letter-spacing: 0.18em;
+}
+
+
+
+
+
+.facts {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fact {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 12px;
+  padding: 9px 12px;
+  background: rgba(125, 255, 30, 0.07);
+  border-left: 3px solid var(--color-neon);
+  border-radius: 0 8px 8px 0;
+  animation: slide-in 0.45s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+
+.fact-label {
+  align-self: center;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.fact-value {
+  grid-row: span 2;
+  align-self: center;
+  font-size: clamp(1.3rem, 6.4vw, 1.8rem);
+  font-weight: 900;
+  font-stretch: 112%;
+  color: var(--color-neon);
+  text-shadow: 0 0 16px rgba(125, 255, 30, 0.4);
+  white-space: nowrap;
+}
+
+.fact-quip {
+  font-size: 0.92rem;
+  line-height: 1.3;
+  font-weight: 600;
+}
+
+.profile-auto {
+  width: 200px;
+  margin-left: -100px;
+}
+
+@keyframes slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(-24px);
+  }
+}
+
+/* ---- Share deck */
+
+.share {
+  --card-w: min(64vw, 33dvh, 330px);
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-rows: auto 1fr auto auto auto;
+  align-items: center;
+  padding: max(28px, calc(env(safe-area-inset-top) + 20px)) 0 max(18px, env(safe-area-inset-bottom));
+  background: radial-gradient(ellipse at 50% 45%, rgba(10, 30, 4, 0.72), rgba(0, 0, 0, 0.92) 70%);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  animation: fade-in 0.6s ease-out both;
+}
+
+.share-head {
+  display: grid;
+  gap: 4px;
+  padding: 0 16px;
+  text-align: center;
+  animation: rise 0.5s 0.1s ease-out both;
+}
+
+.share-title {
+  font-size: clamp(1.3rem, 6vw, 1.8rem);
+  font-weight: 900;
+  font-stretch: 112%;
+  text-transform: uppercase;
+}
+
+.deck {
+  display: flex;
+  gap: 14px;
+  padding: 18px calc(50% - var(--card-w) / 2);
+  overflow-x: auto;
+  overflow-y: visible;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.deck::-webkit-scrollbar {
+  display: none;
+}
+
+.deck-card {
+  position: relative;
+  flex: 0 0 var(--card-w);
+  padding: 0;
+  overflow: hidden;
+  background: #000;
+  border: 1px solid rgba(125, 255, 30, 0.35);
+  border-radius: 14px;
+  scroll-snap-align: center;
+  cursor: pointer;
+  opacity: 0.5;
+  transform: scale(0.86);
+  transition:
+    transform 0.35s cubic-bezier(0.2, 0.9, 0.3, 1),
+    opacity 0.35s,
+    box-shadow 0.35s;
+  /* Dealt in from below, one after another */
+  animation: deal 0.75s cubic-bezier(0.2, 0.9, 0.25, 1.15) backwards;
+  animation-delay: calc(var(--i) * 120ms + 200ms);
+}
+
+.deck-card.active {
+  opacity: 1;
+  transform: scale(1);
+  border-color: var(--color-neon);
+  box-shadow:
+    0 0 0 1px rgba(125, 255, 30, 0.4),
+    0 0 40px rgba(125, 255, 30, 0.35),
+    0 24px 60px rgba(0, 0, 0, 0.7);
+}
+
+.deck-card img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 9 / 16;
+  object-fit: cover;
+}
+
+/* A glint across each card as it lands */
+.shine {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(105deg, transparent 35%, rgba(255, 255, 255, 0.32) 48%, rgba(200, 255, 160, 0.18) 52%, transparent 65%);
+  transform: translateX(-120%);
+  animation: shine 1.1s ease-in-out both;
+  animation-delay: calc(var(--i) * 120ms + 750ms);
+  pointer-events: none;
+}
+
+.deck-card.active .shine {
+  animation:
+    shine 1.1s ease-in-out both calc(var(--i) * 120ms + 750ms),
+    shine-again 5s ease-in-out 3s infinite;
+}
+
+.deck-loading {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+}
+
+.deck-loading span {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--color-neon);
+  animation: pulse 0.9s ease-in-out infinite;
+}
+
+.deck-loading span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.deck-loading span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+.dots {
+  display: flex;
+  justify-content: center;
+  gap: 7px;
+  padding: 4px 0 14px;
+}
+
+.dots span {
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.3);
+  transition:
+    width 0.3s,
+    background 0.3s;
+}
+
+.dots span.on {
+  width: 20px;
+  background: var(--color-neon);
+}
+
+.share-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  padding: 0 16px;
+  animation: rise 0.5s 0.9s ease-out both;
+}
+
+.share-primary,
+.share-secondary {
+  padding: 15px 20px;
+  font: 800 0.9rem/1 'Archivo', sans-serif;
+  font-stretch: 112%;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.share-primary {
+  flex: 0 1 260px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #000;
+  background: var(--color-neon);
+  border: 0;
+  box-shadow: 0 0 26px rgba(125, 255, 30, 0.5);
+}
+
+.share-secondary {
+  flex: 0 0 auto;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+}
+
+.share-primary:disabled,
+.share-secondary:disabled {
+  opacity: 0.6;
+}
+
+.share-hint {
+  padding: 12px 16px 0;
+  text-align: center;
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+@keyframes deal {
+  from {
+    opacity: 0;
+    transform: translateY(70vh) rotate(calc(-10deg + var(--i) * 4deg)) scale(0.7);
+  }
+}
+
+@keyframes shine {
+  from {
+    transform: translateX(-120%);
+  }
+  to {
+    transform: translateX(120%);
+  }
+}
+
+@keyframes shine-again {
+  0%,
+  80% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(120%);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(0.97);
+  }
+}
+
+@keyframes flash {
+  from {
+    opacity: 0.95;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-10px);
+  }
+  75% {
+    transform: translateX(10px);
+  }
+}
+
+@keyframes ring {
+  from {
+    transform: scale(0.8);
+    opacity: 1;
+  }
+  to {
+    transform: scale(1.5);
+    opacity: 0;
+  }
+}
+
+@keyframes fill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ring,
+  .dip,
+  .penalty,
+  .deck-card,
+  .shine {
+    animation: none;
+  }
+}
+</style>

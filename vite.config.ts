@@ -4,6 +4,7 @@ import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import vueJsx from '@vitejs/plugin-vue-jsx'
 import vueDevTools from 'vite-plugin-vue-devtools'
+import basicSsl from '@vitejs/plugin-basic-ssl'
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -11,10 +12,17 @@ export default defineConfig({
     vue(),
     vueJsx(),
     vueDevTools(),
+    // HTTPS=1 npm run dev: a self-signed certificate so phones on the network allow the camera and share sheet
+    ...(process.env.HTTPS ? [basicSsl()] : []),
     {
       name: 'local-api-mock',
       configureServer(server) {
         server.middlewares.use(async (req, res, next) => {
+          // Serve the 2025 app for its client-side routes (same as the rewrite in vercel.json)
+          if (req.url && /^\/2025(\/[^.]*)?$/.test(req.url.split('?')[0]!)) {
+            req.url = '/2025/index.html'
+          }
+
           if (req.url?.startsWith('/api/proxy-image')) {
             const urlParams = new URL(req.url, `http://${req.headers.host}`)
             const targetUrl = urlParams.searchParams.get('url')
@@ -49,6 +57,27 @@ export default defineConfig({
             return
           }
 
+          // The waitlist needs the Vercel database: locally it only logs and says yes
+          if (req.url?.startsWith('/api/waitlist') && req.method === 'POST') {
+            let body = ''
+            for await (const chunk of req) body += chunk
+            console.log('[waitlist] (local, not saved)', body)
+            res.setHeader('Content-Type', 'application/json')
+            res.end(JSON.stringify({ success: true }))
+            return
+          }
+
+          // World Athletics data, same routing as the Vercel functions in /api
+          if (req.url?.startsWith('/api/athletes') || req.url?.startsWith('/api/competitions')) {
+            const { routeRequest } = await import('./api/_lib/worldAthletics.js')
+            const url = new URL(req.url, `http://${req.headers.host}`)
+            const { status, body } = await routeRequest(url.pathname, url.searchParams)
+            res.statusCode = status
+            res.setHeader('Content-Type', 'application/json')
+            res.end(JSON.stringify(body))
+            return
+          }
+
           // Basic mock for /api/view and /api/stats to avoid errors locally
           if (req.url?.startsWith('/api/view') || req.url?.startsWith('/api/stats')) {
             res.setHeader('Content-Type', 'application/json')
@@ -78,6 +107,15 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url))
+    },
+  },
+  build: {
+    rollupOptions: {
+      // Each season is its own app: 2026 at /, the 2025 archive at /2025
+      input: {
+        main: fileURLToPath(new URL('./index.html', import.meta.url)),
+        wrapped2025: fileURLToPath(new URL('./2025/index.html', import.meta.url)),
+      },
     },
   },
 })

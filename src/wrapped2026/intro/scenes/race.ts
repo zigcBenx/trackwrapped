@@ -1,0 +1,458 @@
+import * as THREE from 'three'
+import type { DisciplineScene, FrameFx } from '../engine'
+import { clamp01, easeInOutCubic, easeOutCubic, fadeWindow, ignite, lerp, progress } from '../math'
+import { BEND_RADIUS, STRAIGHT_LENGTH, ovalLayout, straightLayout } from '../stadium/layout'
+import { LANE_W, NEON, aimCamera, baseFovFor, createStadium, pointScaleFor, type TowerSpec } from '../stadium/stadium'
+
+/*
+ * Sprint and hurdle races, first person from the blocks:
+ *
+ *   black → floodlight banks clunk on → dark track emerges → neon lane lines shoot down the track
+ *   → start line, lane numbers (and hurdles) light up → "ON YOUR MARKS" (crouch) → "SET" (hips up, stadium hushes)
+ *   → gun: flash, launch → (lean into the bend / clear the hurdles) → slow-motion dip across the finish line
+ *   → brake, rise and turn around to look back at the glowing finish → title card
+ */
+
+export interface HurdleSpec {
+  count: number
+  /** Distance from the start to the first hurdle */
+  first: number
+  spacing: number
+  height: number
+}
+
+export interface RaceOptions {
+  distance: number
+  /** Start on the bend of a full oval (200m) instead of a straight */
+  bend?: boolean
+  hurdles?: HurdleSpec
+  /** Seconds from the gun to the line (default scales with distance) */
+  runTime?: number
+  /** A broadcast-style sweep across the lanes before "On your marks" (straights only) */
+  startList?: boolean
+  /** A pause behind the blocks for the athlete profile, when there's no start-list sweep (bends) */
+  profileHold?: boolean
+}
+
+const LANES = 8
+const TRACK_W = LANES * LANE_W
+const CAMERA_LANE = 3
+/** How far past the line the camera brakes to a stop */
+const OVERSHOOT = 18
+
+export interface RaceTimeline {
+  flood: number
+  lanes: number
+  marks: number
+  set: number
+  gun: number
+  cross: number
+  title: number
+  settled: number
+  /** The camera's sweep across the lanes, when there is a start list. It rests on lane 4 from `hold` to `resume`. */
+  sweep: { start: number; hold: number; resume: number; end: number } | null
+  /** When the race pauses for the athlete profile, if it does */
+  profile: number | null
+}
+
+/** Lane the start-list sweep stops on: the athlete's own */
+export const SWEEP_LANE = 4
+
+function raceTimeline(o: RaceOptions): RaceTimeline {
+  // The start list sweep (or the profile pause) pushes the calls back
+  const delay = o.startList ? 4.8 : o.profileHold ? 1.6 : 0
+  const gun = 6.0 + delay
+  // Compressed, but longer races take longer and hurdles cost a little rhythm
+  const cross = gun + (o.runTime ?? 0.9 + o.distance * 0.013 + (o.hurdles ? 0.3 : 0))
+  const title = cross + 1.3
+  return {
+    flood: 0.7,
+    lanes: 2.2,
+    marks: 3.8 + delay,
+    set: 5.0 + delay,
+    gun,
+    cross,
+    title,
+    settled: title + 1.1,
+    sweep: o.startList ? { start: 3.5, hold: 5.4, resume: 6.4, end: 3.5 + delay } : null,
+    profile: o.startList ? 5.52 : o.profileHold ? 4.3 : null,
+  }
+}
+
+/**
+ * Camera progress along the track after the gun: explosive start, top speed, a slow-motion
+ * dip across the line at exactly `cross`, then braking to a stop `overshoot` past it.
+ */
+function buildRun(gun: number, cross: number, from: number, finish: number, overshoot: number) {
+  const step = 1 / 240
+  const tauCross = cross - gun
+  const velocity = (tau: number) => {
+    const accel = easeOutCubic(clamp01(tau / 0.55))
+    const slowMotion = 1 - 0.82 * Math.exp(-(((tau - tauCross) / 0.2) ** 2))
+    const braking = tau > tauCross ? 1 - easeInOutCubic(progress(tau, tauCross + 0.1, tauCross + 1.35)) : 1
+    return accel * slowMotion * braking
+  }
+  const steps = Math.ceil((tauCross + 1.5) / step)
+  const distance = new Float64Array(steps + 1)
+  for (let i = 0; i < steps; i++) distance[i + 1] = distance[i]! + velocity((i + 0.5) * step) * step
+  const crossIndex = tauCross / step
+  const at = (x: number) => {
+    const i = Math.min(Math.floor(x), steps - 1)
+    return lerp(distance[i]!, distance[i + 1]!, Math.min(1, x - i))
+  }
+  const atCross = at(crossIndex)
+  const before = (finish - from) / atCross
+  const after = overshoot / (distance[steps]! - atCross)
+
+  return {
+    s(t: number) {
+      if (t <= gun) return from
+      const x = Math.min((t - gun) / step, steps)
+      return x <= crossIndex ? from + at(x) * before : finish + (at(x) - atCross) * after
+    },
+    /** 0..1 of top speed */
+    speed(t: number) {
+      if (t <= gun) return 0
+      const tau = t - gun
+      return clamp01(velocity(tau) * (tau <= tauCross ? 1 : after / before))
+    },
+  }
+}
+
+/** The running line in a lane: 30cm in from the kerb in lane 1, 20cm from the line elsewhere */
+const runningLine = (lane: number) => lane * LANE_W + (lane === 0 ? 0.3 : 0.2)
+
+/**
+ * Walks along a lane's running line from s by `metres` (negative walks backwards) and returns the
+ * track coordinate reached. On the bends a lane is longer than lane 1's kerb, which is what makes
+ * staggered starts and hurdle marks differ between lanes.
+ */
+function walkLane(layout: { curvature(s: number): number }, lane: number, from: number, metres: number) {
+  const step = 0.05 * Math.sign(metres)
+  const d = runningLine(lane)
+  let s = from
+  let run = 0
+  while (Math.abs(run) < Math.abs(metres)) {
+    s += step
+    run += step * (1 + layout.curvature(s) * d)
+  }
+  return s
+}
+
+/** Staggered starts: every lane runs the same distance to the common finish */
+function staggeredStarts(layout: { curvature(s: number): number }, distance: number, finish: number) {
+  return Array.from({ length: LANES }, (_, lane) => walkLane(layout, lane, finish, -distance))
+}
+
+/** What an interactive layer (the wrap) needs to stage things along the race */
+export interface RaceHandle {
+  layout: ReturnType<typeof straightLayout>
+  scene: THREE.Scene
+  timeline: RaceTimeline
+  finishS: number
+  cameraD: number
+  /** Camera position along the track at time t (after the gun) */
+  sAt(t: number): number
+  /** First time after the gun the camera reaches s */
+  timeAtS(s: number): number
+  /** Where the camera's lane starts (s can run negative on a full lap: layouts wrap it) */
+  startS: number
+  /** The stands, for anything that fills them */
+  stands: Array<{ from: number; to: number; inner: number; outer: number }>
+}
+
+export function createRace(o: RaceOptions): DisciplineScene & { race: RaceHandle } {
+  const T = raceTimeline(o)
+  const bend = !!o.bend
+  const layout = bend ? ovalLayout(TRACK_W) : straightLayout(TRACK_W, -40, o.distance + 80)
+  const finishS = bend ? STRAIGHT_LENGTH : o.distance
+  const startS = bend ? staggeredStarts(layout, o.distance, finishS) : new Array<number>(LANES).fill(0)
+  const loop = 2 * STRAIGHT_LENGTH + 2 * Math.PI * BEND_RADIUS
+  /** Into the range the ground shader works in, for anything it draws (start lines) */
+  const wrapS = (value: number) => {
+    let v = value
+    while (v <= -Math.PI * BEND_RADIUS) v += loop
+    return v
+  }
+  // On the line between lanes 4 and 5 for the symmetric straight; lane 4 when there are hurdles or a stagger
+  const cameraD = bend || o.hurdles ? (CAMERA_LANE + 0.5) * LANE_W : 4 * LANE_W
+  const setS = startS[CAMERA_LANE]! - 8
+  const creepFrom = setS - 2.5
+  const loopEnd = 2 * STRAIGHT_LENGTH + Math.PI * BEND_RADIUS
+
+  const scene = new THREE.Scene()
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 1800)
+  let baseFov = 60
+
+  let towers: TowerSpec[]
+  if (bend) {
+    // Ring of towers around the oval, switched on from the far side toward the camera
+    // Dense around the starting bend so they fill the opening shot
+    const ring = [-100, -82, -64, -46, -28, 10, 70, 140, 200, 265]
+    const start = layout.at(setS, cameraD)
+    towers = ring
+      .map((s) => ({ s, d: TRACK_W + 24, height: 26, distance: 0 }))
+      .map((tower) => {
+        const p = layout.at(tower.s, tower.d)
+        return { ...tower, distance: Math.hypot(p.x - start.x, p.z - start.z) }
+      })
+      .sort((a, b) => b.distance - a.distance)
+      .map((tower, i) => ({ s: tower.s, d: tower.d, height: tower.height, bank: Math.floor(i / 2) }))
+  } else {
+    const along = [-6, o.distance * 0.36, o.distance * 0.72, o.distance + 14]
+    towers = along.flatMap((s, i) => [
+      { s, d: -24, bank: along.length - i },
+      { s, d: TRACK_W + 24, bank: along.length - i },
+    ])
+    // A pair behind the finish frames the final shot
+    towers.push({ s: o.distance + 55, d: -13, bank: 0 }, { s: o.distance + 55, d: TRACK_W + 13, bank: 0 })
+  }
+
+  const stands = bend
+    ? [{ from: -Math.PI * BEND_RADIUS + 0.01, to: loopEnd - 0.01, inner: TRACK_W + 7, outer: TRACK_W + 34 }]
+    : [
+        { from: -40, to: o.distance + 300, inner: -7, outer: -34 },
+        { from: -40, to: o.distance + 300, inner: TRACK_W + 7, outer: TRACK_W + 34 },
+      ]
+  const stadium = createStadium(scene, {
+    layout,
+    lanes: LANES,
+    lineFrom: bend ? -Math.PI * BEND_RADIUS : -16,
+    lineTo: bend ? loopEnd : o.distance + 30,
+    startS: startS.map(wrapS),
+    finishS,
+    towers,
+    stands,
+    labels: startS.map((s, lane) => ({ text: String(lane + 1), s: s - 1.6, d: (lane + 0.5) * LANE_W })),
+    action: { from: setS, to: finishS + OVERSHOOT, cameraD },
+    gun: T.gun,
+    burst: T.cross,
+  })
+
+  // ---- Hurdles: dark frames whose top bars light up neon, row by row
+  /** Where each row stands in the camera's lane (for clearing them) */
+  const hurdleRows: number[] = []
+  /** Per row, per lane: around the bends every lane has its own marks */
+  const hurdleMarks: number[][] = []
+  let hurdleBars: THREE.InstancedMesh | null = null
+  let hurdleFrameMaterial: THREE.MeshBasicMaterial | null = null
+  const hurdleGeometries: THREE.BufferGeometry[] = []
+  if (o.hurdles) {
+    const h = o.hurdles
+    for (let i = 0; i < h.count; i++) {
+      const marks = startS.map((start, lane) => (bend ? walkLane(layout, lane, start, h.first + i * h.spacing) : start + h.first + i * h.spacing))
+      hurdleMarks.push(marks)
+      hurdleRows.push(marks[CAMERA_LANE]!)
+    }
+    const count = h.count * LANES
+    const barGeometry = new THREE.BoxGeometry(1.1, 0.07, 0.025)
+    const legGeometry = new THREE.BoxGeometry(0.035, h.height, 0.035)
+    const footGeometry = new THREE.BoxGeometry(0.035, 0.03, 0.7)
+    hurdleGeometries.push(barGeometry, legGeometry, footGeometry)
+    hurdleBars = new THREE.InstancedMesh(barGeometry, new THREE.MeshBasicMaterial({ color: 0xffffff }), count)
+    hurdleFrameMaterial = new THREE.MeshBasicMaterial({ color: 0x000000 })
+    const legs = new THREE.InstancedMesh(legGeometry, hurdleFrameMaterial, count * 2)
+    const feet = new THREE.InstancedMesh(footGeometry, hurdleFrameMaterial, count * 2)
+    const matrix = new THREE.Matrix4()
+    const rotation = new THREE.Quaternion()
+    const scale = new THREE.Vector3(1, 1, 1)
+    const position = new THREE.Vector3()
+    hurdleMarks.forEach((marks, row) => {
+      for (let lane = 0; lane < LANES; lane++) {
+        const s = marks[lane]!
+        const index = row * LANES + lane
+        const p = layout.at(s, (lane + 0.5) * LANE_W)
+        rotation.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, Math.atan2(-p.fx, -p.fz))
+        hurdleBars!.setMatrixAt(index, matrix.compose(position.set(p.x, h.height, p.z), rotation, scale))
+        hurdleBars!.setColorAt(index, new THREE.Color(0, 0, 0))
+        for (const side of [-1, 1]) {
+          const leg = layout.at(s, (lane + 0.5) * LANE_W + side * 0.55)
+          legs.setMatrixAt(index * 2 + (side + 1) / 2, matrix.compose(position.set(leg.x, h.height / 2, leg.z), rotation, scale))
+          // Feet point back toward the start
+          const foot = layout.at(s - 0.35, (lane + 0.5) * LANE_W + side * 0.55)
+          feet.setMatrixAt(index * 2 + (side + 1) / 2, matrix.compose(position.set(foot.x, 0.015, foot.z), rotation, scale))
+        }
+      }
+    })
+    scene.add(hurdleBars, legs, feet)
+  }
+
+  const run = buildRun(T.gun, T.cross, setS, finishS, OVERSHOOT)
+
+  /** 0..1 bump while clearing a hurdle in the camera's lane */
+  function hurdleClearance(s: number) {
+    let bump = 0
+    for (const h of hurdleRows) {
+      const x = (s - (h - 0.35)) / 1.65
+      if (Math.abs(x) < 1) bump = Math.max(bump, Math.pow(1 - x * x, 1.5))
+    }
+    return bump
+  }
+
+  /** Curvature averaged around s so the lean eases in and out of bends */
+  function smoothCurvature(s: number) {
+    let sum = 0
+    for (let i = -3; i <= 3; i++) sum += layout.curvature(s + i * 4)
+    return sum / 7
+  }
+
+  const forward = new THREE.Vector3()
+  // After braking the camera turns to look back down the finish straight
+  const lookBack = layout.at(finishS - 40, cameraD)
+
+  function update(t: number): FrameFx {
+    stadium.setTime(t)
+
+    // Stadium hushes while everyone holds "set", then blazes back with the gun
+    const hush = 1 - 0.35 * fadeWindow(t, T.set, T.gun + 0.02, 0.5, 0.02)
+    stadium.floodlights(t, T.flood, hush, bend ? 0.22 : 0.26)
+    stadium.lines(t, T.lanes, bend ? 1.3 : 0.8)
+
+    stadium.ground.uStartLine.value = ignite(t, T.lanes + 0.75, 42)
+    stadium.labels.forEach((level, lane) => (level.value = ignite(t, T.lanes + 0.9 + lane * 0.06, lane + 7, 0.18)))
+    const flare = t > T.cross - 0.05 ? Math.exp(-(t - T.cross + 0.05) * 3) * 3 : 0
+    stadium.ground.uFinishLine.value = ignite(t, T.lanes + 1.1, 99) * 0.7 + flare
+    stadium.ground.uPulse.value = progress(t, T.cross + 0.8, T.cross + 1.8)
+
+    if (hurdleBars && hurdleFrameMaterial) {
+      const color = new THREE.Color()
+      hurdleRows.forEach((_, row) => {
+        const level = ignite(t, T.lanes + 1.0 + row * 0.07, row + 11, 0.2)
+        color.copy(NEON).multiplyScalar(level * 1.1)
+        for (let lane = 0; lane < LANES; lane++) hurdleBars!.setColorAt(row * LANES + lane, color)
+      })
+      hurdleBars.instanceColor!.needsUpdate = true
+      const flood = stadium.ground.uFlood.value
+      hurdleFrameMaterial.color.setRGB(0.05 * flood, 0.06 * flood, 0.055 * flood)
+    }
+
+    // ---- Camera
+    let s: number
+    let y: number
+    let lookY: number
+    let lookAhead = bend ? 28 : 60
+    let yaw = 0
+    let roll = 0
+    let speed = 0
+    let dip = 0
+    let d = cameraD
+    let turn = 0
+
+    if (t < T.gun) {
+      s = lerp(creepFrom, setS, easeOutCubic(progress(t, 0, T.gun)))
+      // Crouch into the blocks on "marks", hips up on "set"
+      y = lerp(2.6, 1.0, easeInOutCubic(progress(t, T.marks, T.marks + 0.9)))
+      y = lerp(y, 1.35, easeInOutCubic(progress(t, T.set, T.set + 0.45)))
+      lookY = y * 0.5
+      if (T.sweep) {
+        // Broadcast shot: glide in behind the start line and track across lanes 1 → 8,
+        // resting on the athlete's own lane on the way, pushed in on their plate
+        const { start, hold, resume, end } = T.sweep
+        const weight = easeInOutCubic(progress(t, start, start + 0.8)) * (1 - easeInOutCubic(progress(t, end - 0.8, end)))
+        const own = (SWEEP_LANE - 1) / 7
+        const across = t < resume ? own * easeInOutCubic(progress(t, start + 0.4, hold)) : lerp(own, 1, easeInOutCubic(progress(t, resume, end - 0.4)))
+        const push = easeInOutCubic(progress(t, hold - 0.3, hold + 0.2)) * (1 - easeInOutCubic(progress(t, resume - 0.2, resume + 0.3)))
+        s = lerp(s, setS + 4.2 + push * 0.5, weight)
+        d = lerp(d, lerp(0.5 * LANE_W, 7.5 * LANE_W, across), weight)
+        y = lerp(y, 1.45, weight)
+        // Tilted down while resting, so the plate sits high and the commentator's notes fit below it
+        lookY = lerp(lerp(lookY, 1.05, weight), -6, push)
+        lookAhead = lerp(lookAhead, 22, weight)
+      }
+    } else {
+      s = run.s(t)
+      speed = run.speed(t)
+      const clearance = hurdleClearance(s)
+      // The dip: throw the torso at the line, peaking just before the line passes underneath
+      dip = Math.exp(-(((t - T.cross + 0.04) / 0.17) ** 2))
+      const rise = easeInOutCubic(progress(t, T.cross + 0.25, T.cross + 1.6))
+      y = lerp(1.35, 1.05, easeOutCubic(progress(t, T.gun, T.gun + 0.5))) + clearance * 0.62 - dip * 0.38 + rise * 2.3
+      lookY = lerp(0.6, 1.0, rise) - dip * 13 - clearance * 0.6
+      lookAhead = lerp(bend ? 28 : 55, 40, rise)
+      turn = easeInOutCubic(progress(t, T.cross + 0.45, T.cross + 1.65))
+      yaw = Math.PI * turn
+      roll = smoothCurvature(s) * BEND_RADIUS * speed * 0.08
+
+      // Settled: a slow breathing drift
+      const idle = Math.max(0, t - T.settled + 0.6)
+      d += Math.sin(idle * 0.45) * 0.25 * clamp01(idle)
+      y += Math.sin(idle * 0.7) * 0.06 * clamp01(idle)
+    }
+
+    // Recoil from the gun plus stride shake while sprinting
+    const kick = t > T.gun ? Math.exp(-(t - T.gun) * 7) : 0
+    const shake = speed * 0.05 + kick * 0.12
+    d += (Math.sin(t * 37.1) + Math.sin(t * 23.3)) * 0.5 * shake
+    y += (Math.sin(t * 41.7) + Math.sin(t * 19.9)) * 0.5 * shake + Math.abs(Math.sin(t * 15)) * speed * 0.06
+
+    aimCamera(camera, layout, {
+      s,
+      d,
+      y,
+      lookAhead,
+      lookY,
+      yaw,
+      roll,
+      focus: { x: lookBack.x, y: 1.0, z: lookBack.z, weight: turn * turn },
+      fov: baseFov + speed * 16 - kick * 4 - dip * 6,
+    })
+    stadium.sky.position.copy(camera.position)
+    camera.getWorldDirection(forward)
+    stadium.hazeToward(forward.x, forward.z)
+    stadium.streaks(speed)
+
+    const gunFlash = t > T.gun ? Math.exp(-(t - T.gun) * 9) : 0
+    const crossFlash = t > T.cross ? Math.exp(-(t - T.cross) * 7) : 0
+    return {
+      flash: gunFlash * 0.75 + crossFlash * 0.22,
+      zoomBlur: speed * 0.07 + kick * 0.03,
+      aberration: speed * 0.006 + kick * 0.006 + dip * 0.004,
+      bloom: 0.6 + gunFlash * 0.8 + crossFlash * 0.5,
+    }
+  }
+
+  function timeAtS(target: number) {
+    let lo = T.gun
+    let hi = T.cross
+    for (let i = 0; i < 40; i++) {
+      const mid = (lo + hi) / 2
+      if (run.s(mid) < target) lo = mid
+      else hi = mid
+    }
+    return hi
+  }
+
+  return {
+    race: {
+      layout,
+      scene,
+      timeline: T,
+      finishS,
+      cameraD,
+      sAt: (t: number) => run.s(t),
+      timeAtS,
+      startS: startS[CAMERA_LANE]!,
+      stands,
+    },
+    scene,
+    camera,
+    duration: T.settled,
+    titleAt: T.title,
+    calls: [
+      { text: 'On your marks', at: T.marks, until: T.set - 0.05 },
+      { text: 'Set', at: T.set, until: T.gun },
+    ],
+    update,
+    resize(width: number, height: number) {
+      camera.aspect = width / height
+      baseFov = baseFovFor(width, height)
+      stadium.pointScale(pointScaleFor(height))
+    },
+    dispose() {
+      stadium.dispose()
+      if (hurdleBars) (hurdleBars.material as THREE.Material).dispose()
+      hurdleFrameMaterial?.dispose()
+      for (const geometry of hurdleGeometries) geometry.dispose()
+    },
+  }
+}

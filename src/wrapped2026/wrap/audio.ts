@@ -1,0 +1,438 @@
+// Stadium sound effects, synthesised with WebAudio so there are no files to load.
+// The crowd is synthesised too: a murmur bed that follows the fans on screen, and roars built from
+// dozens of formant-filtered voices, claps and whistles (a real recording would still sound better).
+// Browsers only allow audio after a user gesture: call `unlock()` from the first tap.
+
+export function createStadiumAudio() {
+  let ctx: AudioContext | null = null
+  let master: GainNode | null = null
+  let noise: AudioBuffer | null = null
+  let muted = false
+  /** Their Spotify soundtrack is playing: the musical stings step aside so nothing clashes with it */
+  let musicMode = false
+  /** The crowd murmur: always running, its level follows the stands */
+  let bed: GainNode | null = null
+
+  function startBed() {
+    if (!ctx || !master) return
+    // Four seconds of brown-ish noise, looped: a low rumble of thousands of conversations
+    const buffer = ctx.createBuffer(1, ctx.sampleRate * 4, ctx.sampleRate)
+    const data = buffer.getChannelData(0)
+    let last = 0
+    for (let i = 0; i < data.length; i++) {
+      last = (last + 0.06 * (Math.random() * 2 - 1)) / 1.06
+      data[i] = last * 3.2
+    }
+    const source = ctx.createBufferSource()
+    source.buffer = buffer
+    source.loop = true
+    const swell = ctx.createGain()
+    swell.gain.value = 0.8
+    // Slow, uneven swells, like a crowd breathing
+    for (const [rate, depth] of [
+      [0.23, 0.15],
+      [0.61, 0.08],
+    ] as const) {
+      const lfo = ctx.createOscillator()
+      lfo.frequency.value = rate
+      const amount = ctx.createGain()
+      amount.gain.value = depth
+      lfo.connect(amount).connect(swell.gain)
+      lfo.start()
+    }
+    bed = ctx.createGain()
+    bed.gain.value = 0
+    for (const [frequency, q] of [
+      [420, 0.8],
+      [1100, 1.1],
+      [2400, 1.6],
+    ] as const) {
+      const band = ctx.createBiquadFilter()
+      band.type = 'bandpass'
+      band.frequency.value = frequency
+      band.Q.value = q
+      source.connect(band).connect(swell)
+    }
+    swell.connect(bed).connect(master)
+    source.start()
+  }
+
+  function unlock() {
+    if (ctx) return
+    ctx = new AudioContext()
+    master = ctx.createGain()
+    master.gain.value = muted ? 0 : 0.9
+    master.connect(ctx.destination)
+
+    noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate)
+    const data = noise.getChannelData(0)
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
+    startBed()
+  }
+
+  function noiseBurst(at: number, duration: number, filter: BiquadFilterType, frequency: number, level: number, q = 1) {
+    if (!ctx || !master || !noise) return
+    const source = ctx.createBufferSource()
+    source.buffer = noise
+    const biquad = ctx.createBiquadFilter()
+    biquad.type = filter
+    biquad.frequency.value = frequency
+    biquad.Q.value = q
+    const gain = ctx.createGain()
+    gain.gain.setValueAtTime(level, at)
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + duration)
+    source.connect(biquad).connect(gain).connect(master)
+    source.start(at, Math.random())
+    source.stop(at + duration + 0.05)
+  }
+
+  function tone(at: number, frequency: number, duration: number, level: number, type: OscillatorType = 'sine', endFrequency?: number) {
+    if (!ctx || !master) return
+    const osc = ctx.createOscillator()
+    osc.type = type
+    osc.frequency.setValueAtTime(frequency, at)
+    if (endFrequency) osc.frequency.exponentialRampToValueAtTime(endFrequency, at + duration)
+    const gain = ctx.createGain()
+    gain.gain.setValueAtTime(0.0001, at)
+    gain.gain.exponentialRampToValueAtTime(level, at + 0.005)
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + duration)
+    osc.connect(gain).connect(master)
+    osc.start(at)
+    osc.stop(at + duration + 0.05)
+  }
+
+  /** A soft sustained note: slow attack, long release */
+  function pad(at: number, frequency: number, duration: number, level: number, type: OscillatorType = 'sine', endFrequency?: number) {
+    if (!ctx || !master) return
+    const osc = ctx.createOscillator()
+    osc.type = type
+    osc.frequency.setValueAtTime(frequency, at)
+    if (endFrequency) osc.frequency.exponentialRampToValueAtTime(endFrequency, at + duration)
+    const gain = ctx.createGain()
+    gain.gain.setValueAtTime(0.0001, at)
+    gain.gain.exponentialRampToValueAtTime(level, at + duration * 0.25)
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + duration)
+    osc.connect(gain).connect(master)
+    osc.start(at)
+    osc.stop(at + duration + 0.05)
+  }
+
+  const now = () => ctx?.currentTime ?? 0
+
+  return {
+    unlock,
+    get muted() {
+      return muted
+    },
+    get musicMode() {
+      return musicMode
+    },
+    setMusicMode(value: boolean) {
+      musicMode = value
+    },
+    setMuted(value: boolean) {
+      muted = value
+      if (master && ctx) master.gain.setTargetAtTime(value ? 0 : 0.9, ctx.currentTime, 0.05)
+    },
+
+    /** A floodlight bank slamming on */
+    clunk() {
+      const t = now()
+      tone(t, 90, 0.35, 0.5, 'sine', 40)
+      noiseBurst(t, 0.08, 'highpass', 2500, 0.25)
+    },
+
+    heartbeat() {
+      const t = now()
+      tone(t, 60, 0.18, 0.5, 'sine', 45)
+      tone(t + 0.22, 55, 0.2, 0.35, 'sine', 40)
+    },
+
+    /** Deeper, slower beat for bullet time */
+    slowHeartbeat() {
+      const t = now()
+      tone(t, 48, 0.32, 0.75, 'sine', 32)
+      noiseBurst(t, 0.06, 'lowpass', 180, 0.25)
+      tone(t + 0.3, 44, 0.36, 0.5, 'sine', 30)
+    },
+
+    /** A spike hitting the track */
+    step() {
+      const t = now()
+      tone(t, 110, 0.09, 0.22, 'sine', 55)
+      noiseBurst(t, 0.035, 'bandpass', 2600, 0.05, 1.5)
+    },
+
+    gun() {
+      const t = now()
+      noiseBurst(t, 0.25, 'highpass', 900, 1.0)
+      tone(t, 140, 0.25, 0.6, 'triangle', 50)
+      // Echo off the stands
+      noiseBurst(t + 0.18, 0.4, 'bandpass', 1200, 0.25, 0.8)
+      noiseBurst(t + 0.42, 0.5, 'bandpass', 900, 0.1, 0.8)
+    },
+
+    whistle() {
+      const t = now()
+      for (let i = 0; i < 6; i++) tone(t + i * 0.07, i % 2 ? 2900 : 3300, 0.07, 0.18, 'square')
+    },
+
+    /** A burst of speed */
+    whoosh() {
+      if (!ctx || !master || !noise) return
+      const t = now()
+      const source = ctx.createBufferSource()
+      source.buffer = noise
+      const biquad = ctx.createBiquadFilter()
+      biquad.type = 'bandpass'
+      biquad.Q.value = 1.4
+      biquad.frequency.setValueAtTime(300, t)
+      biquad.frequency.exponentialRampToValueAtTime(2400, t + 0.35)
+      const gain = ctx.createGain()
+      gain.gain.setValueAtTime(0.0001, t)
+      gain.gain.exponentialRampToValueAtTime(0.22, t + 0.1)
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.5)
+      source.connect(biquad).connect(gain).connect(master)
+      source.start(t, Math.random())
+      source.stop(t + 0.6)
+    },
+
+    /**
+     * The lane lines shooting down the track: a sci-fi "zoom". A detuned saw pair sweeps up through
+     * an opening filter over a sub thump, with a sizzle of noise and a tail bouncing off the stands.
+     */
+    zoom() {
+      if (!ctx || !master || !noise) return
+      const t = now()
+      const length = 0.9
+      const filter = ctx.createBiquadFilter()
+      filter.type = 'lowpass'
+      filter.Q.value = 9
+      filter.frequency.setValueAtTime(300, t)
+      filter.frequency.exponentialRampToValueAtTime(7000, t + length * 0.7)
+      filter.frequency.exponentialRampToValueAtTime(1200, t + length)
+      const gain = ctx.createGain()
+      gain.gain.setValueAtTime(0.0001, t)
+      gain.gain.exponentialRampToValueAtTime(0.16, t + 0.06)
+      gain.gain.setValueAtTime(0.16, t + length * 0.55)
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + length)
+      // Echo off the stands
+      const delay = ctx.createDelay(1)
+      delay.delayTime.value = 0.16
+      const feedback = ctx.createGain()
+      feedback.gain.value = 0.32
+      const wet = ctx.createGain()
+      wet.gain.value = 0.5
+      filter.connect(gain).connect(master)
+      gain.connect(delay).connect(feedback).connect(delay)
+      delay.connect(wet).connect(master)
+      for (const detune of [-14, 9]) {
+        const osc = ctx.createOscillator()
+        osc.type = 'sawtooth'
+        osc.detune.value = detune
+        osc.frequency.setValueAtTime(110, t)
+        osc.frequency.exponentialRampToValueAtTime(1760, t + length * 0.8)
+        osc.connect(filter)
+        osc.start(t)
+        osc.stop(t + length + 0.05)
+      }
+      tone(t, 70, 0.5, 0.45, 'sine', 38)
+      const sizzle = ctx.createBufferSource()
+      sizzle.buffer = noise
+      const band = ctx.createBiquadFilter()
+      band.type = 'bandpass'
+      band.Q.value = 3
+      band.frequency.setValueAtTime(1500, t)
+      band.frequency.exponentialRampToValueAtTime(9000, t + length * 0.8)
+      const sizzleGain = ctx.createGain()
+      sizzleGain.gain.setValueAtTime(0.0001, t)
+      sizzleGain.gain.exponentialRampToValueAtTime(0.12, t + length * 0.6)
+      sizzleGain.gain.exponentialRampToValueAtTime(0.0001, t + length + 0.1)
+      sizzle.connect(band).connect(sizzleGain).connect(master)
+      sizzle.start(t, Math.random())
+      sizzle.stop(t + length + 0.2)
+      // Let the echo ring out, then free the loop
+      setTimeout(() => {
+        feedback.disconnect()
+        delay.disconnect()
+      }, 2500)
+    },
+
+    /** The crowd clapping the rhythm for a jumper or thrower */
+    clap() {
+      const t = now()
+      for (let i = 0; i < 4; i++) noiseBurst(t + Math.random() * 0.03, 0.05, 'bandpass', 1100 + Math.random() * 900, 0.16, 1.1)
+      tone(t, 120, 0.08, 0.12, 'sine', 70)
+    },
+
+    /** A HUD blip; `step` climbs the scale (lane numbers lighting up one by one) */
+    blip(step = 0) {
+      const t = now()
+      const f = 660 * Math.pow(2, (step * 2) / 12)
+      tone(t, f, 0.12, 0.06, 'square')
+      tone(t, f * 2, 0.08, 0.03, 'sine')
+    },
+
+    /** The crowd murmur level, 0..1 (eased, so call it every frame) */
+    setCrowd(level: number) {
+      if (!ctx || !bed) return
+      bed.gain.setTargetAtTime(Math.max(0, Math.min(1, level)) * (musicMode ? 0.14 : 0.28), ctx.currentTime, 0.35)
+    },
+
+    /**
+     * The crowd roars: a swell of voices ("wooo" and "aaah" through vowel formants, gliding up),
+     * a storm of claps, a couple of whistles, echoing off the stands. `strength` 0..1, `length` in seconds.
+     */
+    roar(strength = 1, length = 4) {
+      if (!ctx || !master || !noise) return
+      const t = now()
+      const peak = 0.75 * strength
+      const out = ctx.createGain()
+      out.gain.setValueAtTime(0.0001, t)
+      out.gain.exponentialRampToValueAtTime(peak, t + 0.45)
+      out.gain.setValueAtTime(peak, t + length * 0.45)
+      out.gain.exponentialRampToValueAtTime(0.0001, t + length)
+      // Heard from the middle of the stadium: soft top, and an echo off the far stand
+      const air = ctx.createBiquadFilter()
+      air.type = 'lowpass'
+      air.frequency.value = 3800
+      out.connect(air).connect(master)
+      const echo = ctx.createDelay(1)
+      echo.delayTime.value = 0.23
+      const echoGain = ctx.createGain()
+      echoGain.gain.value = 0.35
+      air.connect(echo).connect(echoGain).connect(master)
+
+      // The body: broadband roar
+      const body = ctx.createBufferSource()
+      body.buffer = noise
+      body.loop = true
+      for (const [frequency, q, level] of [
+        [700, 0.6, 0.5],
+        [1700, 0.9, 0.35],
+      ] as const) {
+        const band = ctx.createBiquadFilter()
+        band.type = 'bandpass'
+        band.frequency.value = frequency
+        band.Q.value = q
+        const gain = ctx.createGain()
+        gain.gain.value = level
+        body.connect(band).connect(gain).connect(out)
+      }
+      body.start(t, Math.random())
+      body.stop(t + length + 0.1)
+
+      // Voices: each a buzzing throat through two vowel formants, cheering upwards
+      const vowels = [
+        [730, 1090], // "aah"
+        [570, 840], // "ooh"
+        [440, 1020], // "woo"
+        [660, 1720], // "yeah"
+      ]
+      const voices = Math.round(14 + strength * 16)
+      for (let i = 0; i < voices; i++) {
+        const start = t + Math.random() * 0.5
+        const end = start + length * (0.5 + Math.random() * 0.45)
+        const female = Math.random() < 0.4
+        const base = female ? 300 + Math.random() * 180 : 140 + Math.random() * 120
+        const osc = ctx.createOscillator()
+        osc.type = 'sawtooth'
+        osc.frequency.setValueAtTime(base, start)
+        osc.frequency.exponentialRampToValueAtTime(base * (1.15 + Math.random() * 0.35), start + 0.5 + Math.random() * 0.4)
+        osc.frequency.exponentialRampToValueAtTime(base * (0.95 + Math.random() * 0.15), end)
+        const vibrato = ctx.createOscillator()
+        vibrato.frequency.value = 5 + Math.random() * 2.5
+        const vibratoDepth = ctx.createGain()
+        vibratoDepth.gain.value = base * 0.018
+        vibrato.connect(vibratoDepth).connect(osc.frequency)
+        const gain = ctx.createGain()
+        const level = (0.012 + Math.random() * 0.016) * (female ? 0.8 : 1)
+        gain.gain.setValueAtTime(0.0001, start)
+        gain.gain.exponentialRampToValueAtTime(level, start + 0.15 + Math.random() * 0.2)
+        gain.gain.exponentialRampToValueAtTime(0.0001, end)
+        const [f1, f2] = vowels[Math.floor(Math.random() * vowels.length)]!
+        for (const [frequency, q] of [
+          [f1!, 7],
+          [f2!, 9],
+        ] as const) {
+          const formant = ctx.createBiquadFilter()
+          formant.type = 'bandpass'
+          formant.frequency.value = frequency * (0.95 + Math.random() * 0.1)
+          formant.Q.value = q
+          osc.connect(formant).connect(gain)
+        }
+        gain.connect(out)
+        osc.start(start)
+        vibrato.start(start)
+        osc.stop(end + 0.05)
+        vibrato.stop(end + 0.05)
+      }
+
+      // Applause: hundreds of hands, thinning out as the roar fades
+      const claps = Math.round(length * 26 * strength)
+      for (let i = 0; i < claps; i++) {
+        const at = t + 0.2 + Math.pow(Math.random(), 1.4) * length * 0.85
+        noiseBurst(at, 0.025 + Math.random() * 0.02, 'bandpass', 1300 + Math.random() * 1500, (0.04 + Math.random() * 0.06) * strength, 1.2)
+      }
+      // A whistle or two
+      for (let i = 0; i < (strength > 0.7 ? 2 : 1); i++) {
+        const at = t + 0.3 + Math.random() * length * 0.4
+        const f = 2300 + Math.random() * 500
+        tone(at, f, 0.35, 0.025 * strength, 'sine', f * 1.25)
+        tone(at + 0.42, f * 1.25, 0.5, 0.02 * strength, 'sine', f * 0.9)
+      }
+    },
+
+    /** Smashing through a holographic gate */
+    shatter() {
+      const t = now()
+      noiseBurst(t, 0.3, 'highpass', 5000, 0.35)
+      tone(t, 1320, 0.5, 0.12, 'sine', 1760)
+      tone(t + 0.03, 1980, 0.4, 0.06, 'sine')
+    },
+
+    /** A short bright confirmation, e.g. a stat appearing */
+    ping() {
+      const t = now()
+      tone(t, 880, 0.25, 0.1, 'sine')
+      tone(t + 0.06, 1320, 0.3, 0.07, 'sine')
+    },
+
+    /** A high: a bright major chord blooming open */
+    rise() {
+      const t = now()
+      noiseBurst(t, 0.9, 'highpass', 7000, 0.08)
+      // Their song is the soundtrack: no chord to clash with it
+      if (musicMode) return
+      ;[523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
+        tone(t + i * 0.07, f, 1.6, 0.09, 'triangle')
+        pad(t + i * 0.07, f * 2, 1.4, 0.025)
+      })
+      tone(t, 130.81, 1.2, 0.3, 'sine')
+    },
+
+    /** A low: everything sinks, a dark minor drone */
+    sink() {
+      const t = now()
+      noiseBurst(t, 1.4, 'lowpass', 300, 0.12)
+      if (musicMode) return
+      pad(t, 220, 2.2, 0.16, 'sine', 98)
+      pad(t, 110, 2.6, 0.2, 'sine')
+      pad(t + 0.1, 130.81, 2.4, 0.08, 'triangle')
+    },
+
+    /** The quiet months: wind over an empty stadium */
+    hush() {
+      const t = now()
+      noiseBurst(t, 2.6, 'bandpass', 500, 0.06, 0.6)
+      if (!musicMode) pad(t, 196, 2.4, 0.04, 'sine')
+    },
+
+    dispose() {
+      void ctx?.close()
+      ctx = null
+    },
+  }
+}
+
+export type StadiumAudio = ReturnType<typeof createStadiumAudio>

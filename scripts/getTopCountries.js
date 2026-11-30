@@ -3,6 +3,7 @@ import { config } from 'dotenv'
 import { fileURLToPath } from 'url'
 import { dirname, join } from 'path'
 import fs from 'fs'
+import { waFetch } from '../api/_lib/worldAthletics.js'
 
 // Load environment variables from .env file
 const __filename = fileURLToPath(import.meta.url)
@@ -18,7 +19,7 @@ config({ path: join(__dirname, '..', '.env') })
  * --limit X : Show only top X countries (default: 5)
  */
 
-const API_BASE_URL = 'https://worldathletics.nimarion.de'
+// World Athletics data is fetched directly, same as the /api routes
 const args = process.argv.slice(2)
 const limitArg = args.find(arg => arg.startsWith('--limit=') || arg === '-l')
 const limit = limitArg ? parseInt(limitArg.split('=')[1] || args[args.indexOf(limitArg) + 1]) : 5
@@ -45,7 +46,7 @@ async function getTopCountries() {
       
       try {
         // Fetch athlete details to get country
-        const response = await fetch(`${API_BASE_URL}/athletes/${athleteId}`)
+        const response = await waFetch(`/athletes/${athleteId}`)
         if (response.ok) {
           const athlete = await response.json()
           const country = athlete.country || athlete.nationality || 'Unknown'

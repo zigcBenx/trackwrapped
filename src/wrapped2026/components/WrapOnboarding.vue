@@ -1,0 +1,565 @@
+<script setup lang="ts">
+import { computed, nextTick, ref } from 'vue'
+import { SEASON } from '../config/season'
+import { parseSpotifyLink, SUGGESTED_SONGS } from '../wrap/spotify'
+
+/*
+ * Before the stadium: one question per screen, one tap each.
+ *   1. Your walk-out song (tap one and it moves on)
+ *   2. Photo finish camera: yes or no (the permission is asked right there, in context)
+ *   3. The only rule: tap when the gun fires. Enter.
+ * Returning players start on step 3 with their choices as small chips they can change.
+ */
+
+const props = defineProps<{
+  /** Asks for the camera; false when refused or unavailable */
+  requestCamera: () => Promise<boolean>
+  /** Runs start on the gun; jumps and throws when you're ready */
+  kind: 'run' | 'jump' | 'throw'
+}>()
+
+/** The only rule, per event */
+const rule = {
+  run: {
+    title: ['Tap when the', 'gun fires'],
+    text: 'That’s it. The race runs itself. Tap once more to dip at the finish line.',
+    warn: 'Tap too early and it’s a false start.',
+    moment: 'cross the line',
+  },
+  jump: {
+    title: ['Tap to', 'run, then jump'],
+    text: 'One tap starts your run-up. The run-up runs itself. Tap again right on the board.',
+    warn: 'Too late and you’re over the board: red flag.',
+    moment: 'take off',
+  },
+  throw: {
+    title: ['Tap to', 'run, then throw'],
+    text: 'One tap starts your run-up. The run-up runs itself. Tap again to release at the line.',
+    warn: 'Too late and you’re over the line: red flag.',
+    moment: 'let it fly',
+  },
+}[props.kind]
+const emit = defineEmits<{
+  /** A Spotify URI, or null for no music */
+  song: [uri: string | null]
+  start: [camera: boolean]
+}>()
+
+const SONG_KEY = 'tw-spotify'
+const CAMERA_KEY = 'tw-camera'
+
+function read(key: string) {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+function write(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    // Private mode: choices just aren't remembered
+  }
+}
+
+const storedSong = read(SONG_KEY)
+const storedCamera = read(CAMERA_KEY)
+/** "none" means they chose silence */
+const song = ref<string | null>(storedSong)
+const camera = ref(storedCamera === '1')
+const step = ref(storedSong && storedCamera ? 3 : 1)
+/** Changing one choice from the last screen goes straight back to it */
+const editing = ref(false)
+
+const pasting = ref(false)
+const link = ref('')
+const linkError = ref('')
+const linkInput = ref<HTMLInputElement>()
+const cameraRefused = ref(false)
+const asking = ref(false)
+
+const songLabel = computed(() => {
+  if (!song.value || song.value === 'none') return 'No music'
+  return SUGGESTED_SONGS.find((s) => s.uri === song.value)?.title ?? 'Your Spotify pick'
+})
+
+function chooseSong(uri: string | null) {
+  song.value = uri ?? 'none'
+  write(SONG_KEY, song.value)
+  emit('song', uri)
+  // A beat to see it light up, then on
+  setTimeout(() => (step.value = editing.value ? 3 : 2), 260)
+}
+
+async function openPaste() {
+  pasting.value = true
+  await nextTick()
+  linkInput.value?.focus()
+}
+
+function useLink() {
+  const uri = parseSpotifyLink(link.value)
+  if (!uri) {
+    linkError.value = /spotify\.link/.test(link.value)
+      ? 'Short links don’t work: open it in Spotify, then Share → Copy link.'
+      : 'That isn’t a Spotify link. In Spotify: Share → Copy link.'
+    return
+  }
+  linkError.value = ''
+  pasting.value = false
+  chooseSong(uri)
+}
+
+async function chooseCamera(yes: boolean) {
+  cameraRefused.value = false
+  if (yes) {
+    asking.value = true
+    const granted = await props.requestCamera()
+    asking.value = false
+    if (!granted) {
+      cameraRefused.value = true
+      return
+    }
+  }
+  camera.value = yes
+  write(CAMERA_KEY, yes ? '1' : '0')
+  step.value = 3
+}
+</script>
+
+<template>
+  <div class="onboarding" @pointerdown.stop>
+    <div class="dots" aria-hidden="true">
+      <span v-for="n in 3" :key="n" :class="{ on: n === step, done: n < step }" />
+    </div>
+
+    <!-- 1. The song -->
+    <section v-if="step === 1" key="song" class="step">
+      <p class="eyebrow">TrackWrapped {{ SEASON }}</p>
+      <h2>Pick your<br /><span>walk-out song</span></h2>
+      <p class="lede">{{ props.kind === 'run' ? 'It drops the moment the gun fires.' : 'It drops with your first stride.' }}</p>
+
+      <div v-if="!pasting" class="songs">
+        <button
+          v-for="item in SUGGESTED_SONGS"
+          :key="item.uri"
+          type="button"
+          class="song"
+          :class="{ on: song === item.uri }"
+          @click="chooseSong(item.uri)"
+        >
+          <strong>{{ item.title }}</strong>
+          <span>{{ item.artist }}</span>
+        </button>
+      </div>
+
+      <form v-else class="paste" @submit.prevent="useLink">
+        <label for="spotify-link">Paste a Spotify song or playlist link</label>
+        <input id="spotify-link" ref="linkInput" v-model="link" type="url" inputmode="url" placeholder="https://open.spotify.com/…" />
+        <p class="help">In Spotify: <strong>Share → Copy link</strong>, then paste it here.</p>
+        <p v-if="linkError" class="error">{{ linkError }}</p>
+        <button type="submit" class="primary">Use this song</button>
+        <button type="button" class="text" @click="pasting = false">← Back to the list</button>
+      </form>
+
+      <div v-if="!pasting" class="alternatives">
+        <button type="button" class="text" @click="openPaste">Use my own Spotify link</button>
+        <button type="button" class="text" @click="chooseSong(null)">No music</button>
+      </div>
+    </section>
+
+    <!-- 2. The camera -->
+    <section v-else-if="step === 2" key="camera" class="step center">
+      <div class="icon camera" aria-hidden="true">
+        <svg viewBox="0 0 64 64">
+          <rect x="6" y="16" width="52" height="38" rx="8" />
+          <path d="M22 16l4-7h12l4 7" />
+          <circle cx="32" cy="35" r="11" />
+        </svg>
+        <span class="finish-line" />
+      </div>
+      <h2>Photo<br /><span>finish?</span></h2>
+      <p class="lede">We snap you as you {{ rule.moment }}, like a real photo finish. The picture stays on your phone.</p>
+      <p v-if="cameraRefused" class="error">The camera is blocked. You can allow it in your browser settings, or race without it.</p>
+      <button type="button" class="primary" :disabled="asking" @click="chooseCamera(true)">{{ asking ? 'Asking…' : 'Yes, snap me' }}</button>
+      <button type="button" class="text" @click="chooseCamera(false)">No thanks</button>
+    </section>
+
+    <!-- 3. The only rule -->
+    <section v-else key="ready" class="step center">
+      <div class="icon tap" aria-hidden="true">
+        <span class="ring" />
+        <span class="ring late" />
+        <span class="dot" />
+      </div>
+      <h2>{{ rule.title[0] }}<br /><span>{{ rule.title[1] }}</span></h2>
+      <p class="lede">{{ rule.text }}</p>
+      <p class="warn">{{ rule.warn }}</p>
+
+      <div class="chips">
+        <button type="button" class="chip" @click="(editing = true), (step = 1)">♫ {{ songLabel }}</button>
+        <button type="button" class="chip" @click="(editing = true), (step = 2)">{{ camera ? '◉ Photo finish on' : '○ No photo finish' }}</button>
+      </div>
+
+      <button type="button" class="primary big" @click="emit('start', camera)">Enter the stadium</button>
+      <p class="small">🔊 Sound on</p>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.onboarding {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  padding: max(20px, calc(env(safe-area-inset-top) + 12px)) 0 max(20px, env(safe-area-inset-bottom));
+  overflow-y: auto;
+  color: #fff;
+  font-family: 'Archivo', system-ui, sans-serif;
+  background: radial-gradient(ellipse at 50% 0%, rgba(125, 255, 30, 0.12), #000 65%);
+}
+
+p {
+  margin: 0;
+}
+
+.dots {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  padding-bottom: 8px;
+}
+
+.dots span {
+  width: 8px;
+  height: 8px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.2);
+  transition:
+    width 0.3s,
+    background 0.3s;
+}
+
+.dots .done {
+  background: rgba(125, 255, 30, 0.5);
+}
+
+.dots .on {
+  width: 24px;
+  background: var(--color-neon);
+}
+
+.step {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(100%, 460px);
+  margin: 0 auto;
+  padding: 12px 20px 0;
+  animation: step-in 0.4s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+
+.step.center {
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.eyebrow {
+  font-size: 0.75rem;
+  font-weight: 700;
+  font-stretch: 112%;
+  letter-spacing: 0.32em;
+  text-transform: uppercase;
+  color: var(--color-neon);
+}
+
+h2 {
+  margin: 0;
+  font-size: clamp(2.2rem, 11vw, 3.4rem);
+  line-height: 0.95;
+  font-weight: 900;
+  font-stretch: 112%;
+  text-transform: uppercase;
+}
+
+h2 span {
+  color: var(--color-neon);
+  text-shadow: 0 0 30px rgba(125, 255, 30, 0.4);
+}
+
+.lede {
+  font-size: 1.05rem;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.8);
+}
+
+/* ---- Songs: big rows, one tap */
+
+.songs {
+  display: grid;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.song {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding: 16px 18px;
+  text-align: left;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 14px;
+  cursor: pointer;
+  transition:
+    background 0.2s,
+    border-color 0.2s,
+    transform 0.15s;
+}
+
+.song:active {
+  transform: scale(0.98);
+}
+
+.song strong {
+  font: 800 1.05rem/1.1 'Archivo', sans-serif;
+  font-stretch: 112%;
+}
+
+.song span {
+  flex: none;
+  font-size: 0.8rem;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.song.on {
+  background: rgba(125, 255, 30, 0.14);
+  border-color: var(--color-neon);
+}
+
+.song.on span {
+  color: var(--color-neon);
+}
+
+.alternatives {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 2px 8px;
+}
+
+.paste {
+  display: grid;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.paste label {
+  font-weight: 800;
+}
+
+.paste input {
+  padding: 16px;
+  font: 500 1rem 'Archivo', sans-serif;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 14px;
+}
+
+.paste input:focus {
+  outline: none;
+  border-color: var(--color-neon);
+}
+
+.help {
+  font-size: 0.85rem;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+/* ---- Buttons */
+
+.primary {
+  width: min(100%, 340px);
+  padding: 18px;
+  font: 800 1rem/1 'Archivo', sans-serif;
+  font-stretch: 112%;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #000;
+  background: var(--color-neon);
+  border: 0;
+  border-radius: 999px;
+  box-shadow: 0 0 28px rgba(125, 255, 30, 0.45);
+  cursor: pointer;
+}
+
+.paste .primary {
+  width: 100%;
+}
+
+.primary.big {
+  padding: 20px;
+  font-size: 1.1rem;
+}
+
+.primary:disabled {
+  opacity: 0.6;
+}
+
+.text {
+  padding: 10px 4px;
+  font: 700 0.85rem 'Archivo', sans-serif;
+  color: rgba(255, 255, 255, 0.7);
+  background: none;
+  border: 0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin: 6px 0;
+}
+
+.chip {
+  padding: 9px 14px;
+  font: 700 0.8rem 'Archivo', sans-serif;
+  color: rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.warn {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: #ff8a8a;
+}
+
+.small {
+  font-size: 0.8rem;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.error {
+  font-size: 0.85rem;
+  color: #ff6b6b;
+}
+
+/* ---- Illustrations */
+
+.icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 128px;
+  height: 128px;
+  margin-bottom: 4px;
+}
+
+.icon svg {
+  width: 84px;
+  height: 84px;
+  fill: none;
+  stroke: var(--color-neon);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 0 10px rgba(125, 255, 30, 0.6));
+}
+
+.finish-line {
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: 50%;
+  width: 3px;
+  margin-left: -1.5px;
+  background: #fff;
+  box-shadow: 0 0 12px #fff;
+  opacity: 0.7;
+  animation: sweep 2.4s ease-in-out infinite;
+}
+
+.ring {
+  position: absolute;
+  width: 70px;
+  height: 70px;
+  border: 3px solid var(--color-neon);
+  border-radius: 50%;
+  animation: ring 1.4s ease-out infinite;
+}
+
+.ring.late {
+  animation-delay: 0.7s;
+}
+
+.dot {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--color-neon);
+  box-shadow: 0 0 24px rgba(125, 255, 30, 0.8);
+  animation: tap 1.4s ease-in-out infinite;
+}
+
+@keyframes step-in {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+
+@keyframes ring {
+  from {
+    transform: scale(0.6);
+    opacity: 1;
+  }
+  to {
+    transform: scale(1.7);
+    opacity: 0;
+  }
+}
+
+@keyframes tap {
+  0%,
+  30%,
+  100% {
+    transform: scale(1);
+  }
+  10% {
+    transform: scale(0.75);
+  }
+}
+
+@keyframes sweep {
+  0%,
+  100% {
+    transform: translateX(-46px);
+  }
+  50% {
+    transform: translateX(46px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ring,
+  .dot,
+  .finish-line,
+  .step {
+    animation: none;
+  }
+}
+</style>

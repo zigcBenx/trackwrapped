@@ -3,6 +3,7 @@ import { config } from 'dotenv'
 import { fileURLToPath } from 'url'
 import { dirname, join } from 'path'
 import fs from 'fs'
+import { waFetch } from '../api/_lib/worldAthletics.js'
 
 // Load environment variables from .env file
 const __filename = fileURLToPath(import.meta.url)
@@ -20,7 +21,7 @@ config({ path: join(__dirname, '..', '.env') })
  * --no-cache: Ignore local cache and fetch fresh data
  */
 
-const API_BASE_URL = 'https://worldathletics.nimarion.de'
+// World Athletics data is fetched directly, same as the /api routes
 const args = process.argv.slice(2)
 const limitArg = args.find(arg => arg.startsWith('--limit=') || arg === '-l')
 const limit = limitArg ? parseInt(limitArg.split('=')[1] || args[args.indexOf(limitArg) + 1]) : 5
@@ -49,12 +50,12 @@ async function getAthleteConsistency(athleteId) {
 
   try {
     // 1. Get basic details
-    const detailsResponse = await fetch(`${API_BASE_URL}/athletes/${athleteId}`)
+    const detailsResponse = await waFetch(`/athletes/${athleteId}`)
     if (!detailsResponse.ok) return null
     const details = await detailsResponse.json()
 
     // 2. Get results
-    const resultsResponse = await fetch(`${API_BASE_URL}/athletes/${athleteId}/results`)
+    const resultsResponse = await waFetch(`/athletes/${athleteId}/results?year=${year}`)
     if (!resultsResponse.ok) return null
     const allResults = await resultsResponse.json()
 

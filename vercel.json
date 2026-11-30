@@ -1,0 +1,11 @@
+{
+  "redirects": [
+    { "source": "/leaderboards", "destination": "/2025/leaderboards", "permanent": false },
+    { "source": "/about", "destination": "/2025/about", "permanent": false }
+  ],
+  "rewrites": [
+    { "source": "/2025", "destination": "/2025/index.html" },
+    { "source": "/2025/:path*", "destination": "/2025/index.html" },
+    { "source": "/((?!api/).*)", "destination": "/index.html" }
+  ]
+}
