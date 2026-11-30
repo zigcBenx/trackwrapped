@@ -59,7 +59,11 @@ async function load(uri: string) {
         controller?.play()
       }
       const now = !data.isPaused
-      if (now) needsTap.value = false
+      if (now && needsTap.value) {
+        // The one tap did it: tuck the player away again
+        needsTap.value = false
+        open.value = false
+      }
       if (now !== playing.value) {
         playing.value = now
         emit('playing', now)
@@ -111,8 +115,11 @@ defineExpose({
     controller.play()
     clearTimeout(tapCheck)
     tapCheck = window.setTimeout(() => {
-      if (!playing.value) needsTap.value = true
-    }, 2500)
+      if (playing.value) return
+      // Blocked (in-app browsers do this): bring the player up so ▶ is one tap away
+      needsTap.value = true
+      open.value = true
+    }, 1500)
   },
 })
 
@@ -155,7 +162,8 @@ onBeforeUnmount(() => {
         <input v-model="link" type="url" inputmode="url" placeholder="Paste any Spotify song or playlist link" aria-label="Spotify link" />
         <button type="submit">Use</button>
       </form>
-      <p class="spotify-note" :class="{ bad: error }">
+      <p v-if="needsTap && !error" class="spotify-ask">Tap ▶ on the player to start your song</p>
+      <p v-else class="spotify-note" :class="{ bad: error }">
         {{ error || 'Previews are 30 seconds: a playlist keeps going, a song repeats. Signed in to Spotify in this browser: full songs.' }}
       </p>
       <button type="button" class="spotify-done" @click="open = false">Back to the race</button>
@@ -250,6 +258,13 @@ onBeforeUnmount(() => {
   font-size: 0.72rem;
   line-height: 1.35;
   color: rgba(255, 255, 255, 0.6);
+}
+
+.spotify-ask {
+  margin: 0 2px;
+  font-size: 0.9rem;
+  font-weight: 800;
+  color: #1ed760;
 }
 
 .spotify-note.bad {

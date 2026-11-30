@@ -2,6 +2,7 @@
 import { computed, nextTick, ref } from 'vue'
 import { SEASON } from '../config/season'
 import { parseSpotifyLink, SUGGESTED_SONGS } from '../wrap/spotify'
+import { inAppBrowser, openInBrowserUrl } from '../wrap/inApp'
 
 /*
  * Before the stadium: one question per screen, one tap each.
@@ -44,6 +45,11 @@ const emit = defineEmits<{
   song: [uri: string | null]
   start: [camera: boolean]
 }>()
+
+/** Opened from Instagram & co: their browser won't start the song on the gun, so offer the real one */
+const inApp = inAppBrowser()
+const escapeUrl = inApp ? openInBrowserUrl(inApp.os) : null
+const browserName = inApp?.os === 'ios' ? 'Safari' : 'Chrome'
 
 const SONG_KEY = 'tw-spotify'
 const CAMERA_KEY = 'tw-camera'
@@ -135,6 +141,14 @@ async function chooseCamera(yes: boolean) {
       <span v-for="n in 3" :key="n" :class="{ on: n === step, done: n < step }" />
     </div>
 
+    <aside v-if="inApp" class="inapp">
+      <p><strong>You’re in {{ inApp.app }}’s browser.</strong> It won’t start your song on the gun.</p>
+      <a v-if="escapeUrl" :href="escapeUrl" class="inapp-open">Open in {{ browserName }}</a>
+      <p class="inapp-how">
+        Or tap <strong>•••</strong> at the top → <strong>{{ inApp.os === 'ios' ? 'Open in external browser' : 'Open in Chrome' }}</strong>
+      </p>
+    </aside>
+
     <!-- 1. The song -->
     <section v-if="step === 1" key="song" class="step">
       <p class="eyebrow">TrackWrapped {{ SEASON }}</p>
@@ -214,7 +228,7 @@ async function chooseCamera(yes: boolean) {
   position: absolute;
   inset: 0;
   display: grid;
-  grid-template-rows: auto 1fr;
+  grid-template-rows: auto auto 1fr;
   padding: max(20px, calc(env(safe-area-inset-top) + 12px)) 0 max(20px, env(safe-area-inset-bottom));
   overflow-y: auto;
   color: #fff;
@@ -224,6 +238,36 @@ async function chooseCamera(yes: boolean) {
 
 p {
   margin: 0;
+}
+
+.inapp {
+  display: grid;
+  gap: 8px;
+  width: min(calc(100% - 40px), 420px);
+  margin: 4px auto 0;
+  padding: 12px 14px;
+  font-size: 0.85rem;
+  line-height: 1.35;
+  background: rgba(30, 215, 96, 0.08);
+  border: 1px solid rgba(30, 215, 96, 0.45);
+  border-radius: 14px;
+}
+
+.inapp-open {
+  justify-self: start;
+  padding: 10px 16px;
+  font: 800 0.8rem/1 'Archivo', sans-serif;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-decoration: none;
+  color: #000;
+  background: #1ed760;
+  border-radius: 999px;
+}
+
+.inapp-how {
+  font-size: 0.75rem;
+  color: rgba(255, 255, 255, 0.65);
 }
 
 .dots {
