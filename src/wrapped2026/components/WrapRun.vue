@@ -6,6 +6,7 @@ import { createSprintWrap, type SprintWrap } from '../wrap/sprintWrap'
 import { createStadiumAudio } from '../wrap/audio'
 import { reactionTier, WORLD_CLASS_REACTION, type WrapStats } from '../wrap/stats'
 import { cardBlob, renderCard, shareCard, shareCards, type CardKind } from '../wrap/shareCards'
+import { ensurePosterFonts, loadPhoto, POSTERS, posterData, renderPoster, type Photo } from '../wrap/posters'
 import { SEASON } from '../config/season'
 import { ensureFonts } from '../wrap/draw'
 import { createPhotoFinish } from '../wrap/photoFinish'
@@ -65,7 +66,15 @@ const captionWords = computed(() => {
 const dipPrompt = ref(false)
 const gunFlash = ref(false)
 const result = ref<{ title: string; detail: string; won: boolean } | null>(null)
-const cards = shallowRef<Array<{ kind: CardKind; label: string; url: string; blob: Blob }>>([])
+/** `kind` is a classic card's kind, or "poster-07" for the photo posters */
+const cards = shallowRef<Array<{ kind: string; label: string; url: string; blob: Blob }>>([])
+/** The athlete's own photo behind the posters (it never leaves the phone) */
+const userPhoto = shallowRef<Photo | null>(null)
+const photoInput = ref<HTMLInputElement>()
+const photoBusy = ref(false)
+const photoError = ref('')
+/** The final stadium frame: the posters' backdrop until a photo is added */
+let shareBackground: HTMLCanvasElement | null = null
 /** How many cards are being printed; they appear one by one */
 const cardsTotal = ref(0)
 const printing = computed(() => cards.value.length < cardsTotal.value)
@@ -376,10 +385,37 @@ function judgeDip(tapTime: number | null) {
 
 // ---- Share
 
+interface CardJob {
+  kind: string
+  label: string
+  render: () => HTMLCanvasElement
+}
+
+/** The twenty photo posters, numbered so testers can vote for them */
+function posterJobs(): CardJob[] {
+  const data = posterData(props.stats, reaction.value)
+  return POSTERS.map((design) => ({
+    kind: `poster-${design.no}`,
+    label: `${design.no} · ${design.name}`,
+    render: () => renderPoster(design, data, userPhoto.value ?? shareBackground),
+  }))
+}
+
+/** One card to a JPEG; then a frame for it to reach the screen before the next ties the phone up */
+async function print(job: CardJob) {
+  const startedAt = performance.now()
+  const blob = await cardBlob(job.render())
+  // A short beat between cards on fast phones, so they're dealt rather than dumped
+  await new Promise((resolve) => setTimeout(resolve, Math.max(0, 140 - (performance.now() - startedAt))))
+  return { kind: job.kind, label: job.label, blob, url: URL.createObjectURL(blob) }
+}
+const nextFrame = () => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)))
+
 async function startShare() {
   if (!player) return
   phase.value = 'share'
   const background = await player.snapshot()
+  shareBackground = background
   const input = { stats: props.stats, reaction: reaction.value, background, photo: photoCanvas, skill }
   const moment = kind === 'jump' ? 'Takeoff' : kind === 'throw' ? 'Release' : 'Photo finish'
   const kinds: Array<[CardKind, string]> = [
@@ -390,26 +426,61 @@ async function startShare() {
     ['reaction', kind === 'run' ? 'Reaction' : moment],
     ['archetype', 'Athlete type'],
   ]
-  cardsTotal.value = kinds.length
+  await ensurePosterFonts()
+  const jobs: CardJob[] = [...kinds.map(([kind, name]) => ({ kind, label: name, render: () => renderCard(kind, input) })), ...posterJobs()]
+  cardsTotal.value = jobs.length
   cards.value = []
   activeCard.value = 0
   audio.whoosh()
   // The stadium stops drawing meanwhile: the phone's power goes to the cards
   player.hold(true)
   try {
-    for (const [i, [kind, name]] of kinds.entries()) {
-      const startedAt = performance.now()
-      const blob = await cardBlob(renderCard(kind, input))
+    for (const [i, job] of jobs.entries()) {
+      const card = await print(job)
       if (phase.value !== 'share') return
-      // Each card is dealt as soon as it's printed; a short beat between them on fast phones
-      await new Promise((resolve) => setTimeout(resolve, Math.max(0, 140 - (performance.now() - startedAt))))
-      cards.value = [...cards.value, { kind, label: name, blob, url: URL.createObjectURL(blob) }]
-      audio.blip(i)
-      // Let it reach the screen before the next one ties the phone up
-      await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)))
+      cards.value = [...cards.value, card]
+      if (i < 8) audio.blip(i)
+      await nextFrame()
     }
   } finally {
     player?.hold(false)
+  }
+}
+
+/** A photo for the posters: they're repainted over it one by one, the classic cards stay */
+async function addPhoto(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  photoError.value = ''
+  photoBusy.value = true
+  try {
+    userPhoto.value = await loadPhoto(file)
+  } catch {
+    photoError.value = 'That photo didn’t open. Try another one.'
+    photoBusy.value = false
+    return
+  }
+  // Show the first poster while the rest repaint
+  const first = cards.value.findIndex((card) => card.kind.startsWith('poster-'))
+  if (first >= 0) focusCard(first, false)
+  player?.hold(true)
+  try {
+    for (const job of posterJobs()) {
+      const at = cards.value.findIndex((card) => card.kind === job.kind)
+      // Not printed yet: the first print will already use the photo
+      if (at < 0) continue
+      const card = await print(job)
+      const next = [...cards.value]
+      URL.revokeObjectURL(next[at]!.url)
+      next[at] = card
+      cards.value = next
+      await nextFrame()
+    }
+  } finally {
+    photoBusy.value = false
+    if (!printing.value) player?.hold(false)
   }
 }
 
@@ -422,11 +493,11 @@ function onDeckScroll() {
   activeCard.value = Math.max(0, Math.min(cards.value.length - 1, Math.round(el.scrollLeft / step)))
 }
 
-function focusCard(i: number) {
+function focusCard(i: number, shareIfActive = true) {
   const el = deck.value
   const first = el?.firstElementChild as HTMLElement | null
   if (!el || !first) return
-  if (i === activeCard.value) {
+  if (i === activeCard.value && shareIfActive) {
     void share(cards.value[i]!)
     return
   }
@@ -450,7 +521,7 @@ function challengeUrl() {
   return url.toString()
 }
 
-async function share(card: { kind: CardKind; blob: Blob }) {
+async function share(card: { kind: string; blob: Blob }) {
   sharing.value = card.kind
   const text =
     card.kind === 'reaction' && reaction.value !== null
@@ -828,6 +899,11 @@ onBeforeUnmount(() => {
       <header class="share-head">
         <p class="eyebrow-text">Your {{ SEASON }}, wrapped</p>
         <p class="share-title">{{ cards.length ? `${cardsTotal} cards for your story` : 'Printing your cards…' }}</p>
+        <label class="photo-pick" :class="{ busy: photoBusy }">
+          <input ref="photoInput" type="file" accept="image/*" class="photo-input" :disabled="photoBusy" @change="addPhoto" />
+          <span>{{ photoBusy ? 'Adding your photo…' : userPhoto ? '↻ Change your photo' : '＋ Add your photo' }}</span>
+        </label>
+        <p class="photo-note" :class="{ bad: photoError }">{{ photoError || 'Goes behind the posters. Stays on your phone.' }}</p>
       </header>
       <div v-if="cards.length" ref="deck" class="deck" @scroll.passive="onDeckScroll">
         <button
@@ -836,6 +912,7 @@ onBeforeUnmount(() => {
           type="button"
           class="deck-card"
           :class="{ active: i === activeCard }"
+          :style="{ '--i': i % 6 }"
           :aria-label="`${card.label}: ${i === activeCard ? 'share' : 'show'}`"
           @click="focusCard(i)"
         >
@@ -844,9 +921,9 @@ onBeforeUnmount(() => {
         </button>
       </div>
       <div v-else class="deck-loading" aria-hidden="true"><span /><span /><span /></div>
-      <div v-if="cards.length" class="dots" aria-hidden="true">
-        <span v-for="(card, i) in cards" :key="card.kind" :class="{ on: i === activeCard }" />
-      </div>
+      <p v-if="cards.length" class="counter" aria-hidden="true">
+        <strong>{{ activeCard + 1 }}</strong> / {{ cardsTotal }}
+      </p>
       <div v-if="cards.length" class="share-actions">
         <button type="button" class="share-primary" :disabled="sharing !== null" @click="share(cards[activeCard]!)">
           {{ sharing === cards[activeCard]?.kind ? 'Opening…' : `Share “${cards[activeCard]?.label}”` }}
@@ -855,7 +932,10 @@ onBeforeUnmount(() => {
           {{ sharing === 'all' ? 'Opening…' : `All ${cardsTotal}` }}
         </button>
       </div>
-      <p v-if="cards.length" class="share-hint">Swipe through · Instagram → Story</p>
+      <p v-if="cards.length" class="share-hint">
+        Swipe through · Instagram → Story ·
+        <a :href="`/cards${props.stats.athleteId ? `?athlete=${props.stats.athleteId}` : ''}`">Vote on the designs</a>
+      </p>
     </section>
     <!-- Their own soundtrack: while it plays, the game's chords step aside -->
     <SpotifyDock ref="spotify" :in-game="phase !== 'enter'" @playing="audio.setMusicMode" />
@@ -1614,26 +1694,54 @@ p {
   animation-delay: 0.3s;
 }
 
-.dots {
-  display: flex;
-  justify-content: center;
-  gap: 7px;
-  padding: 4px 0 14px;
+.counter {
+  padding: 2px 0 12px;
+  text-align: center;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  color: rgba(255, 255, 255, 0.5);
 }
 
-.dots span {
-  width: 6px;
-  height: 6px;
-  border-radius: 3px;
-  background: rgba(255, 255, 255, 0.3);
-  transition:
-    width 0.3s,
-    background 0.3s;
+.counter strong {
+  color: var(--color-neon);
 }
 
-.dots span.on {
-  width: 20px;
-  background: var(--color-neon);
+/* Your photo behind the posters */
+.photo-pick {
+  justify-self: center;
+  margin-top: 8px;
+  padding: 10px 18px;
+  font: 800 0.8rem/1 'Archivo', sans-serif;
+  font-stretch: 112%;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-neon);
+  background: rgba(125, 255, 30, 0.08);
+  border: 1px solid rgba(125, 255, 30, 0.6);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.photo-pick.busy {
+  opacity: 0.7;
+}
+
+.photo-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.photo-note {
+  font-size: 0.7rem;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.photo-note.bad {
+  color: #ff6b6b;
 }
 
 .share-actions {
@@ -1677,6 +1785,10 @@ p {
 .share-primary:disabled,
 .share-secondary:disabled {
   opacity: 0.6;
+}
+
+.share-hint a {
+  color: var(--color-neon);
 }
 
 .share-hint {

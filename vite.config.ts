@@ -67,6 +67,16 @@ export default defineConfig({
             return
           }
 
+          // Design votes need the database too: locally they're logged, and the tally is empty
+          if (req.url?.startsWith('/api/poster-votes')) {
+            let body = ''
+            for await (const chunk of req) body += chunk
+            if (req.method === 'POST') console.log('[poster-votes] (local, not saved)', body)
+            res.setHeader('Content-Type', 'application/json')
+            res.end(JSON.stringify(req.method === 'POST' ? { success: true } : { voters: 0, tally: {} }))
+            return
+          }
+
           // World Athletics data, same routing as the Vercel functions in /api
           if (req.url?.startsWith('/api/athletes') || req.url?.startsWith('/api/competitions')) {
             const { routeRequest } = await import('./api/_lib/worldAthletics.js')

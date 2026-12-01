@@ -16,6 +16,12 @@ const router = createRouter({
       component: () => import('../views/IntroPreviewView.vue'),
     },
     {
+      // The share-card design vote, e.g. /cards?athlete=14759529
+      path: '/cards',
+      name: 'cards',
+      component: () => import('../views/CardsView.vue'),
+    },
+    {
       // Interactive wrap MVP, e.g. /wrap/100m
       path: '/wrap/:discipline?',
       name: 'wrap',
