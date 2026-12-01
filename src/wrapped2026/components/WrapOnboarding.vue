@@ -6,6 +6,7 @@ import { inAppBrowser, openInBrowserUrl } from '../wrap/inApp'
 
 /*
  * Before the stadium: one question per screen, one tap each.
+ *   0. Only on Android inside Instagram & co: open it in Chrome (their browser won't start the song)
  *   1. Your walk-out song (tap one and it moves on)
  *   2. Photo finish camera: yes or no (the permission is asked right there, in context)
  *   3. The only rule: tap when the gun fires. Enter.
@@ -46,10 +47,12 @@ const emit = defineEmits<{
   start: [camera: boolean]
 }>()
 
-/** Opened from Instagram & co: their browser won't start the song on the gun, so offer the real one */
+/*
+ * Opened from Instagram & co on Android: that browser won't start the song on the gun (iPhones do),
+ * so the first screen offers Chrome. Anywhere else this screen doesn't exist.
+ */
 const inApp = inAppBrowser()
-const escapeUrl = inApp ? openInBrowserUrl(inApp.os) : null
-const browserName = inApp?.os === 'ios' ? 'Safari' : 'Chrome'
+const escapeUrl = inApp?.os === 'android' ? openInBrowserUrl('android') : null
 
 const SONG_KEY = 'tw-spotify'
 const CAMERA_KEY = 'tw-camera'
@@ -75,7 +78,10 @@ const storedCamera = read(CAMERA_KEY)
 /** "none" means they chose silence */
 const song = ref<string | null>(storedSong)
 const camera = ref(storedCamera === '1')
-const step = ref(storedSong && storedCamera ? 3 : 1)
+const firstStep = storedSong && storedCamera ? 3 : 1
+const step = ref(escapeUrl ? 0 : firstStep)
+/** The progress dots: the Chrome screen counts as a step when it's there */
+const steps = escapeUrl ? [0, 1, 2, 3] : [1, 2, 3]
 /** Changing one choice from the last screen goes straight back to it */
 const editing = ref(false)
 
@@ -138,19 +144,27 @@ async function chooseCamera(yes: boolean) {
 <template>
   <div class="onboarding" @pointerdown.stop>
     <div class="dots" aria-hidden="true">
-      <span v-for="n in 3" :key="n" :class="{ on: n === step, done: n < step }" />
+      <span v-for="n in steps" :key="n" :class="{ on: n === step, done: n < step }" />
     </div>
 
-    <aside v-if="inApp" class="inapp">
-      <p><strong>You’re in {{ inApp.app }}’s browser.</strong> It won’t start your song on the gun.</p>
-      <a v-if="escapeUrl" :href="escapeUrl" class="inapp-open">Open in {{ browserName }}</a>
-      <p class="inapp-how">
-        Or tap <strong>•••</strong> at the top → <strong>{{ inApp.os === 'ios' ? 'Open in external browser' : 'Open in Chrome' }}</strong>
-      </p>
-    </aside>
+    <!-- 0. Android in-app browser: Chrome plays the song on the gun, this one doesn't -->
+    <section v-if="step === 0 && inApp && escapeUrl" key="browser" class="step center">
+      <div class="icon browser" aria-hidden="true">
+        <svg viewBox="0 0 64 64">
+          <rect x="16" y="4" width="32" height="56" rx="6" />
+          <path d="M28 52h8" />
+          <path d="M26 30l6 6 10-12" />
+        </svg>
+      </div>
+      <h2>Open in<br /><span>Chrome</span></h2>
+      <p class="lede">{{ inApp.app }}’s browser won’t start your music on the gun. Chrome will.</p>
+      <a :href="escapeUrl" class="primary">Open in Chrome</a>
+      <button type="button" class="text" @click="step = firstStep">Stay in {{ inApp.app }}</button>
+      <p class="small">Nothing happened? Tap <strong>⋮</strong> at the top → <strong>Open in Chrome</strong></p>
+    </section>
 
     <!-- 1. The song -->
-    <section v-if="step === 1" key="song" class="step">
+    <section v-else-if="step === 1" key="song" class="step">
       <p class="eyebrow">TrackWrapped {{ SEASON }}</p>
       <h2>Pick your<br /><span>walk-out song</span></h2>
       <p class="lede">{{ props.kind === 'run' ? 'It drops the moment the gun fires.' : 'It drops with your first stride.' }}</p>
@@ -238,36 +252,6 @@ async function chooseCamera(yes: boolean) {
 
 p {
   margin: 0;
-}
-
-.inapp {
-  display: grid;
-  gap: 8px;
-  width: min(calc(100% - 40px), 420px);
-  margin: 4px auto 0;
-  padding: 12px 14px;
-  font-size: 0.85rem;
-  line-height: 1.35;
-  background: rgba(30, 215, 96, 0.08);
-  border: 1px solid rgba(30, 215, 96, 0.45);
-  border-radius: 14px;
-}
-
-.inapp-open {
-  justify-self: start;
-  padding: 10px 16px;
-  font: 800 0.8rem/1 'Archivo', sans-serif;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  text-decoration: none;
-  color: #000;
-  background: #1ed760;
-  border-radius: 999px;
-}
-
-.inapp-how {
-  font-size: 0.75rem;
-  color: rgba(255, 255, 255, 0.65);
 }
 
 .dots {
@@ -430,7 +414,11 @@ h2 span {
 /* ---- Buttons */
 
 .primary {
+  display: block;
+  box-sizing: border-box;
   width: min(100%, 340px);
+  text-align: center;
+  text-decoration: none;
   padding: 18px;
   font: 800 1rem/1 'Archivo', sans-serif;
   font-stretch: 112%;

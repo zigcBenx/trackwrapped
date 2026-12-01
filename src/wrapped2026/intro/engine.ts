@@ -144,6 +144,8 @@ export interface IntroPlayer {
   setRate(rate: number): void
   /** A copy of the next rendered frame */
   snapshot(): Promise<HTMLCanvasElement>
+  /** Stop drawing frames (true) to free the phone for other work, or start again (false) */
+  hold(on: boolean): void
   readonly time: number
   dispose(): void
 }
@@ -252,6 +254,12 @@ export function createIntroPlayer(
     },
     snapshot() {
       return new Promise<HTMLCanvasElement>((resolve) => (snapshotRequest = resolve))
+    },
+    hold(on: boolean) {
+      cancelAnimationFrame(frame)
+      if (on) return
+      last = performance.now()
+      frame = requestAnimationFrame(render)
     },
     get time() {
       return time

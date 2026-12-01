@@ -259,15 +259,16 @@ export function renderCard(kind: CardKind, { stats, reaction, background, photo,
   return canvas
 }
 
+/** JPEG: several times faster to encode than PNG on phones (the glowing backgrounds compress badly as PNG) */
 export function cardBlob(canvas: HTMLCanvasElement) {
   return new Promise<Blob>((resolve, reject) =>
-    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('Could not encode card'))), 'image/png'),
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('Could not encode card'))), 'image/jpeg', 0.92),
   )
 }
 
 /** Opens the native share sheet with the image (Instagram is one tap away); downloads it elsewhere */
 export async function shareCard(blob: Blob, name: string, text: string) {
-  const file = new File([blob], `${name}.png`, { type: 'image/png' })
+  const file = new File([blob], `${name}.jpg`, { type: 'image/jpeg' })
   if (navigator.canShare?.({ files: [file] })) {
     try {
       await navigator.share({ files: [file], text })
@@ -287,7 +288,7 @@ export async function shareCard(blob: Blob, name: string, text: string) {
 
 /** Every card in one share sheet (Instagram takes them as a run of story frames); downloads them elsewhere */
 export async function shareCards(items: Array<{ blob: Blob; name: string }>, text: string) {
-  const files = items.map(({ blob, name }) => new File([blob], `${name}.png`, { type: 'image/png' }))
+  const files = items.map(({ blob, name }) => new File([blob], `${name}.jpg`, { type: 'image/jpeg' }))
   if (navigator.canShare?.({ files })) {
     try {
       await navigator.share({ files, text })

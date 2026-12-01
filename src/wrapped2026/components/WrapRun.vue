@@ -66,6 +66,9 @@ const dipPrompt = ref(false)
 const gunFlash = ref(false)
 const result = ref<{ title: string; detail: string; won: boolean } | null>(null)
 const cards = shallowRef<Array<{ kind: CardKind; label: string; url: string; blob: Blob }>>([])
+/** How many cards are being printed; they appear one by one */
+const cardsTotal = ref(0)
+const printing = computed(() => cards.value.length < cardsTotal.value)
 /** The card in the middle of the deck */
 const activeCard = ref(0)
 const deck = ref<HTMLElement>()
@@ -387,16 +390,27 @@ async function startShare() {
     ['reaction', kind === 'run' ? 'Reaction' : moment],
     ['archetype', 'Athlete type'],
   ]
-  const rendered = []
-  for (const [kind, name] of kinds) {
-    const blob = await cardBlob(renderCard(kind, input))
-    rendered.push({ kind, label: name, blob, url: URL.createObjectURL(blob) })
-  }
-  cards.value = rendered
+  cardsTotal.value = kinds.length
+  cards.value = []
   activeCard.value = 0
-  // Dealt onto the table one by one, with a flick each
   audio.whoosh()
-  rendered.forEach((_, i) => cue(260 + i * 120, () => audio.blip(i)))
+  // The stadium stops drawing meanwhile: the phone's power goes to the cards
+  player.hold(true)
+  try {
+    for (const [i, [kind, name]] of kinds.entries()) {
+      const startedAt = performance.now()
+      const blob = await cardBlob(renderCard(kind, input))
+      if (phase.value !== 'share') return
+      // Each card is dealt as soon as it's printed; a short beat between them on fast phones
+      await new Promise((resolve) => setTimeout(resolve, Math.max(0, 140 - (performance.now() - startedAt))))
+      cards.value = [...cards.value, { kind, label: name, blob, url: URL.createObjectURL(blob) }]
+      audio.blip(i)
+      // Let it reach the screen before the next one ties the phone up
+      await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)))
+    }
+  } finally {
+    player?.hold(false)
+  }
 }
 
 /** Which card sits in the middle of the deck */
@@ -813,7 +827,7 @@ onBeforeUnmount(() => {
     <section v-if="phase === 'share'" class="share" @pointerdown.stop>
       <header class="share-head">
         <p class="eyebrow-text">Your {{ SEASON }}, wrapped</p>
-        <p class="share-title">{{ cards.length ? `${cards.length} cards for your story` : 'Printing your cards…' }}</p>
+        <p class="share-title">{{ cards.length ? `${cardsTotal} cards for your story` : 'Printing your cards…' }}</p>
       </header>
       <div v-if="cards.length" ref="deck" class="deck" @scroll.passive="onDeckScroll">
         <button
@@ -822,7 +836,6 @@ onBeforeUnmount(() => {
           type="button"
           class="deck-card"
           :class="{ active: i === activeCard }"
-          :style="{ '--i': i }"
           :aria-label="`${card.label}: ${i === activeCard ? 'share' : 'show'}`"
           @click="focusCard(i)"
         >
@@ -838,8 +851,8 @@ onBeforeUnmount(() => {
         <button type="button" class="share-primary" :disabled="sharing !== null" @click="share(cards[activeCard]!)">
           {{ sharing === cards[activeCard]?.kind ? 'Opening…' : `Share “${cards[activeCard]?.label}”` }}
         </button>
-        <button type="button" class="share-secondary" :disabled="sharing !== null" @click="shareAll">
-          {{ sharing === 'all' ? 'Opening…' : `All ${cards.length}` }}
+        <button type="button" class="share-secondary" :disabled="sharing !== null || printing" @click="shareAll">
+          {{ sharing === 'all' ? 'Opening…' : `All ${cardsTotal}` }}
         </button>
       </div>
       <p v-if="cards.length" class="share-hint">Swipe through · Instagram → Story</p>
@@ -1541,9 +1554,8 @@ p {
     transform 0.35s cubic-bezier(0.2, 0.9, 0.3, 1),
     opacity 0.35s,
     box-shadow 0.35s;
-  /* Dealt in from below, one after another */
+  /* Dealt in from below, each as soon as it's printed */
   animation: deal 0.75s cubic-bezier(0.2, 0.9, 0.25, 1.15) backwards;
-  animation-delay: calc(var(--i) * 120ms + 200ms);
 }
 
 .deck-card.active {
