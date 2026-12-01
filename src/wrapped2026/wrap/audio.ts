@@ -57,8 +57,33 @@ export function createStadiumAudio() {
     source.start()
   }
 
+  /*
+   * iPhones treat Web Audio like a ringtone: the silent switch mutes it, while a media player (the
+   * Spotify embed) plays through. So the stadium stayed mute until the song dropped on the gun.
+   * Declaring the page a media player fixes it: the Audio Session API (iOS 16.4+), or on older
+   * phones a silent looping <audio>, which switches the page's audio session the same way.
+   */
+  let keepAlive: HTMLAudioElement | null = null
+  function playThroughSilentSwitch() {
+    const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession
+    if (session) {
+      try {
+        session.type = 'playback'
+        return
+      } catch {
+        // Fall through to the <audio> trick
+      }
+    }
+    if (!/iPhone|iPad|iPod/i.test(navigator.userAgent) || keepAlive) return
+    keepAlive = new Audio(silentWav())
+    keepAlive.loop = true
+    keepAlive.setAttribute('playsinline', '')
+    void keepAlive.play().catch(() => {})
+  }
+
   function unlock() {
     if (ctx) return
+    playThroughSilentSwitch()
     ctx = new AudioContext()
     master = ctx.createGain()
     master.gain.value = muted ? 0 : 0.9
@@ -431,12 +456,17 @@ export function createStadiumAudio() {
     /** The page went to the background (app switch, closed in-app browser): silence everything */
     suspend() {
       if (ctx?.state === 'running') void ctx.suspend()
+      keepAlive?.pause()
     },
     /** Back on the page: the stadium picks up where it was */
     resume() {
+      if (keepAlive?.paused) void keepAlive.play().catch(() => {})
       if (ctx?.state === 'suspended') void ctx.resume().catch(() => {})
     },
     dispose() {
+      keepAlive?.pause()
+      if (keepAlive) URL.revokeObjectURL(keepAlive.src)
+      keepAlive = null
       void ctx?.close()
       ctx = null
     },
@@ -444,3 +474,26 @@ export function createStadiumAudio() {
 }
 
 export type StadiumAudio = ReturnType<typeof createStadiumAudio>
+
+/** Half a second of silence as a WAV blob URL (8 kHz, 8-bit mono), for the silent-switch workaround */
+function silentWav() {
+  const samples = 4000
+  const buffer = new ArrayBuffer(44 + samples)
+  const view = new DataView(buffer)
+  const text = (at: number, s: string) => [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)))
+  text(0, 'RIFF')
+  view.setUint32(4, 36 + samples, true)
+  text(8, 'WAVE')
+  text(12, 'fmt ')
+  view.setUint32(16, 16, true)
+  view.setUint16(20, 1, true) // PCM
+  view.setUint16(22, 1, true) // mono
+  view.setUint32(24, 8000, true)
+  view.setUint32(28, 8000, true)
+  view.setUint16(32, 1, true)
+  view.setUint16(34, 8, true)
+  text(36, 'data')
+  view.setUint32(40, samples, true)
+  new Uint8Array(buffer, 44).fill(128) // 8-bit silence is the midpoint
+  return URL.createObjectURL(new Blob([buffer], { type: 'audio/wav' }))
+}
