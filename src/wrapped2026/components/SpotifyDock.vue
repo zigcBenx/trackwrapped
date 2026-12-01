@@ -123,7 +123,35 @@ defineExpose({
   },
 })
 
+/*
+ * Leaving the page (home screen, another app, swiping Instagram's browser away) must stop the song:
+ * in-app browsers keep the page alive in the background, so it would play on until the app is closed.
+ * Coming back resumes it; if the phone refuses to without a tap, the pill asks for one.
+ */
+let pausedByLeaving = false
+let resumeCheck = 0
+
+function onLeave() {
+  clearTimeout(tapCheck)
+  clearTimeout(resumeCheck)
+  if (!controller || !playing.value) return
+  pausedByLeaving = true
+  controller.pause()
+}
+
+function onVisibility() {
+  if (document.hidden) return onLeave()
+  if (!pausedByLeaving || !controller) return
+  pausedByLeaving = false
+  controller.resume()
+  resumeCheck = window.setTimeout(() => {
+    if (!playing.value) needsTap.value = true
+  }, 1500)
+}
+
 onMounted(() => {
+  document.addEventListener('visibilitychange', onVisibility)
+  window.addEventListener('pagehide', onLeave)
   // A returning player already chose to have music: cue their song again
   try {
     const stored = localStorage.getItem(STORAGE_KEY)
@@ -137,7 +165,10 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', onVisibility)
+  window.removeEventListener('pagehide', onLeave)
   clearTimeout(tapCheck)
+  clearTimeout(resumeCheck)
   controller?.destroy()
 })
 </script>

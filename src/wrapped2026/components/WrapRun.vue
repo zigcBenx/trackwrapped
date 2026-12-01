@@ -631,7 +631,16 @@ function onFrame(t: number) {
   style(tagline.value, appear(0.6, 0.8), `translateY(${(1 - appear(0.6, 0.8)) * 10}px)`)
 }
 
+// The stadium's own sound stops while the page is in the background (the race freezes by itself)
+function onVisibility() {
+  if (document.hidden) audio.suspend()
+  else audio.resume()
+}
+const onPageHide = () => audio.suspend()
+
 onMounted(async () => {
+  document.addEventListener('visibilitychange', onVisibility)
+  window.addEventListener('pagehide', onPageHide)
   try {
     muted.value = localStorage.getItem('tw-muted') === '1'
   } catch {
@@ -663,6 +672,8 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', onVisibility)
+  window.removeEventListener('pagehide', onPageHide)
   try {
     localStorage.setItem('tw-muted', muted.value ? '1' : '0')
   } catch {

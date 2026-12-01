@@ -428,6 +428,14 @@ export function createStadiumAudio() {
       if (!musicMode) pad(t, 196, 2.4, 0.04, 'sine')
     },
 
+    /** The page went to the background (app switch, closed in-app browser): silence everything */
+    suspend() {
+      if (ctx?.state === 'running') void ctx.suspend()
+    },
+    /** Back on the page: the stadium picks up where it was */
+    resume() {
+      if (ctx?.state === 'suspended') void ctx.resume().catch(() => {})
+    },
     dispose() {
       void ctx?.close()
       ctx = null
