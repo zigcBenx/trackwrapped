@@ -17,7 +17,7 @@ export const H = 1920
 export const SAFE_TOP = 260
 export const SAFE_BOTTOM = 1580
 export const NEON = NEON_CSS
-export const SITE = 'trackwrapped.vercel.app'
+export const SITE = 'trackwrapped.com'
 
 export const SERIF = '"DM Serif Display", Georgia, serif'
 export const MONO = '"Space Mono", "Courier New", monospace'

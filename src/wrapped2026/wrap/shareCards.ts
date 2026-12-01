@@ -26,7 +26,7 @@ export interface CardInput {
 
 const W = 1080
 const H = 1920
-const SITE = 'trackwrapped.vercel.app'
+const SITE = 'trackwrapped.com'
 const MUTED = 'rgba(255,255,255,0.75)'
 
 function backdrop(ctx: CanvasRenderingContext2D, background: HTMLCanvasElement | null, darkness = 0.45) {
