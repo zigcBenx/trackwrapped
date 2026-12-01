@@ -2,6 +2,7 @@ import { fitFont, NEON_CSS, setFont, wrapText } from './draw'
 import { nemesisTrend, plural, reactionTier, type WrapStats } from './stats'
 import { SEASON } from '../config/season'
 import { drawTourShirt } from './tourShirt'
+import { drawLogo } from '../brand/logo'
 
 /*
  * Instagram-story cards (1080x1920). Everything important sits between y=260 and y=1580:
@@ -48,10 +49,11 @@ function backdrop(ctx: CanvasRenderingContext2D, background: HTMLCanvasElement |
 }
 
 function frame(ctx: CanvasRenderingContext2D, stats: WrapStats) {
+  drawLogo(ctx, W / 2, 316, 34, { align: 'center' })
   ctx.textAlign = 'center'
-  setFont(ctx, 700, 34, 12)
-  ctx.fillStyle = NEON_CSS
-  ctx.fillText(`TRACKWRAPPED ${SEASON}`, W / 2, 330)
+  setFont(ctx, 700, 22, 10)
+  ctx.fillStyle = 'rgba(255,255,255,0.6)'
+  ctx.fillText(String(SEASON), W / 2, 372)
   setFont(ctx, 600, 32, 4, false)
   ctx.fillStyle = MUTED
   ctx.fillText(`${stats.athleteName}  ·  ${stats.discipline.toUpperCase()}`, W / 2, 1500)

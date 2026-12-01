@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { createBanners, drawLogoFlag } from './banners'
 import { hash } from '../intro/math'
 import type { TrackLayout } from '../intro/stadium/layout'
 import { STAND_HIGH, STAND_LOW } from '../intro/stadium/stadium'
@@ -17,6 +18,9 @@ const PERSON = { w: 128, h: 192 }
 const VARIANTS = 8
 const SIGN = { w: 256, h: 128, top: 384, perRow: 4 }
 const FLAG = { w: 256, h: 160, top: 640, perRow: 4 }
+/** Country flags take slots 0-3; this one is TrackWrapped's */
+const LOGO_FLAG = 4
+const flagCell = (i: number) => ({ x: (i % FLAG.perRow) * FLAG.w, y: FLAG.top + Math.floor(i / FLAG.perRow) * FLAG.h })
 
 /** Flag colours by World Athletics country code: stripes, horizontal unless `vertical` */
 const FLAGS: Record<string, { stripes: string[]; vertical?: boolean }> = {
@@ -230,6 +234,11 @@ function buildAtlas(stats: WrapStats, countries: string[]) {
     drawSign(ctx, (i % SIGN.perRow) * SIGN.w, SIGN.top + Math.floor(i / SIGN.perRow) * SIGN.h, text, i),
   )
   countries.forEach((code, i) => drawFlag(ctx, (i % FLAG.perRow) * FLAG.w, FLAG.top + Math.floor(i / FLAG.perRow) * FLAG.h, code))
+  // Last flag slot: TrackWrapped's own (pole on the left, like the others)
+  const logo = flagCell(LOGO_FLAG)
+  ctx.fillStyle = '#555'
+  ctx.fillRect(logo.x + 6, logo.y + 4, 8, FLAG.h - 4)
+  drawLogoFlag(ctx, logo.x + 14, logo.y + 8, FLAG.w - 22, 100)
   const texture = new THREE.CanvasTexture(canvas)
   texture.colorSpace = THREE.SRGBColorSpace
   texture.anisotropy = 4
@@ -389,7 +398,7 @@ export function createCrowd(scene: THREE.Scene, layout: TrackLayout, stands: Cro
         const special = hash(n + 0.63)
         const nearStart = s > -15 && s < 25
         const holdsSign = signs > 0 && special < (nearStart ? 0.03 : 0.006)
-        const holdsFlag = !holdsSign && countries.length > 0 && row >= 1 && special < (nearStart ? 0.045 : 0.01)
+        const holdsFlag = !holdsSign && row >= 1 && special < (nearStart ? 0.045 : 0.01)
         // Whoever holds something has their arms up
         const idle = cellUv(variant * PERSON.w, 0, PERSON.w, PERSON.h)
         const up = cellUv(variant * PERSON.w, PERSON.h, PERSON.w, PERSON.h)
@@ -400,9 +409,12 @@ export function createCrowd(scene: THREE.Scene, layout: TrackLayout, stands: Cro
           const c = cellUv((i % SIGN.perRow) * SIGN.w, SIGN.top + Math.floor(i / SIGN.perRow) * SIGN.h, SIGN.w, SIGN.h)
           push({ x: front.x, y: y + 0.72, z: front.z }, 1.2, 0.6, c, c, color, [1, seed, 1, s])
         } else if (holdsFlag) {
-          const i = Math.floor(hash(n + 0.27) * countries.length)
+          // About one flag in four is TrackWrapped's, the rest the countries raced in
+          const pickLogo = countries.length === 0 || hash(n + 0.83) < 0.25
+          const i = pickLogo ? LOGO_FLAG : Math.floor(hash(n + 0.27) * countries.length)
           const front = layout.at(s + jitter, d - sign * 0.12)
-          const c = cellUv((i % FLAG.perRow) * FLAG.w, FLAG.top + Math.floor(i / FLAG.perRow) * FLAG.h, FLAG.w, FLAG.h)
+          const cellAt = flagCell(i)
+          const c = cellUv(cellAt.x, cellAt.y, FLAG.w, FLAG.h)
           push({ x: front.x, y: y + 0.78, z: front.z }, 1.3, 0.81, c, c, color, [2, seed, 1, s])
         }
       }
@@ -436,6 +448,7 @@ export function createCrowd(scene: THREE.Scene, layout: TrackLayout, stands: Cro
   // Instances spread over the whole stadium: bounds don't follow them
   mesh.frustumCulled = false
   scene.add(mesh)
+  const banners = createBanners(scene, layout, stands)
 
   return {
     count: geometry.instanceCount,
@@ -449,8 +462,10 @@ export function createCrowd(scene: THREE.Scene, layout: TrackLayout, stands: Cro
       uniforms.uCheer.value = cheer
       uniforms.uWaveS.value = waveS
       uniforms.uPresence.value = presence
+      banners.set(clock, light)
     },
     dispose() {
+      banners.dispose()
       scene.remove(mesh)
       quad.dispose()
       geometry.dispose()

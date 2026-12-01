@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { SEASON } from '../config/season'
 import { getAthlete, getAthleteResults, searchAthletes, type AthleteSearchResult } from '../services/worldAthletics'
 import { checkSeason, type SeasonCheck } from '../wrap/support'
+import TwLogo from '../components/TwLogo.vue'
 
 /*
  * The front door: find yourself, then either play your wrap (60m and 100m sprinters for now) or,
@@ -32,21 +33,64 @@ const error = ref('')
 const email = ref('')
 const signup = ref<'idle' | 'sending' | 'done' | 'failed'>('idle')
 
+/*
+ * Searches as you type: a pause in typing (or Enter) runs it. Answers that come back after a newer
+ * search started are dropped, so the list always matches what's in the box.
+ */
+const MIN_LETTERS = 3
+let latest = 0
+let debounce = 0
+
 async function search() {
+  clearTimeout(debounce)
   const name = query.value.trim()
-  if (!name) return
+  if (name.length < MIN_LETTERS) return
+  const ticket = ++latest
   searching.value = true
   error.value = ''
-  picked.value = null
   try {
-    athletes.value = (await searchAthletes(name)).slice(0, 8)
+    const found = rank(await searchAthletes(name), name).slice(0, 8)
+    if (ticket !== latest) return
+    athletes.value = found
     searched.value = true
   } catch {
-    error.value = 'Search failed. Try again in a moment.'
+    if (ticket === latest) error.value = 'Search failed. Try again in a moment.'
   } finally {
-    searching.value = false
+    if (ticket === latest) searching.value = false
   }
 }
+
+/** "Ziga Ben" should put Žiga Benko first: every typed word starting a name word, accents ignored */
+const plain = (text: string) =>
+  text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+function rank(found: AthleteSearchResult[], typed: string) {
+  const words = plain(typed).split(/\s+/).filter(Boolean)
+  const score = (athlete: AthleteSearchResult) => {
+    const parts = plain(`${athlete.firstname} ${athlete.lastname}`).split(/[\s-]+/)
+    return words.filter((word) => parts.some((part) => part.startsWith(word))).length
+  }
+  // Stable: World Athletics' own order breaks ties
+  return found
+    .map((athlete, i) => ({ athlete, i, score: score(athlete) }))
+    .sort((a, b) => b.score - a.score || a.i - b.i)
+    .map(({ athlete }) => athlete)
+}
+
+watch(query, (value) => {
+  clearTimeout(debounce)
+  if (value.trim().length < MIN_LETTERS) {
+    // Too short to search: clear the list, and drop answers still on their way
+    latest++
+    athletes.value = []
+    searched.value = false
+    searching.value = false
+    return
+  }
+  debounce = window.setTimeout(search, 350)
+})
 
 async function pick(athlete: Picked) {
   picked.value = athlete
@@ -99,14 +143,23 @@ onMounted(async () => {
 <template>
   <main class="home">
     <header class="hero">
-      <p class="eyebrow">TrackWrapped {{ SEASON }}</p>
+      <TwLogo :height="26" :tag="String(SEASON)" class="logo" />
       <h1>Race your<br /><span>season.</span></h1>
       <p class="lede">Every race of your {{ SEASON }}, replayed in a stadium built from your results. React to the gun, relive the highs and lows, and take on your rival at the line.</p>
     </header>
 
     <form v-if="!picked" class="search" role="search" @submit.prevent="search">
-      <input v-model="query" type="search" enterkeyhint="search" placeholder="Your name, e.g. Žiga Benko" aria-label="Athlete name" />
-      <button type="submit" :disabled="searching">{{ searching ? '…' : 'Find me' }}</button>
+      <input
+        v-model="query"
+        type="search"
+        enterkeyhint="search"
+        autocomplete="off"
+        autocapitalize="words"
+        spellcheck="false"
+        placeholder="Type your name, e.g. Žiga Benko"
+        aria-label="Athlete name"
+      />
+      <span class="spinner" :class="{ on: searching }" aria-hidden="true" />
     </form>
     <p v-if="error" class="error">{{ error }}</p>
 
@@ -194,13 +247,8 @@ p {
   margin: 0;
 }
 
-.eyebrow {
-  font-size: 0.8rem;
-  font-weight: 700;
-  font-stretch: 112%;
-  letter-spacing: 0.32em;
-  text-transform: uppercase;
-  color: var(--color-neon);
+.logo {
+  margin-bottom: 18px;
 }
 
 h1 {
@@ -226,8 +274,39 @@ h1 span,
 }
 
 .search {
+  position: relative;
   display: flex;
-  gap: 8px;
+}
+
+.search input {
+  padding-right: 48px;
+}
+
+/* Searching as you type: a small ring inside the box */
+.spinner {
+  position: absolute;
+  top: 50%;
+  right: 16px;
+  width: 18px;
+  height: 18px;
+  margin-top: -9px;
+  border: 2px solid rgba(125, 255, 30, 0.25);
+  border-top-color: var(--color-neon);
+  border-radius: 50%;
+  opacity: 0;
+  transition: opacity 0.2s;
+  animation: spin 0.7s linear infinite;
+  pointer-events: none;
+}
+
+.spinner.on {
+  opacity: 1;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .search input,
@@ -249,7 +328,6 @@ h1 span,
   box-shadow: 0 0 0 3px rgba(125, 255, 30, 0.2);
 }
 
-.search button,
 .notify button,
 .play {
   padding: 15px 20px;
@@ -265,7 +343,6 @@ h1 span,
   cursor: pointer;
 }
 
-.search button:disabled,
 .notify button:disabled {
   opacity: 0.6;
 }
