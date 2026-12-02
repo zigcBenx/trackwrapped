@@ -9,12 +9,12 @@ import { H, NEON, SITE, W, dateShort, drawCover, fit, font, grain, mono, roundRe
  * Everything that must be read sits between Instagram's top and bottom bars.
  */
 
-const SPORT = '"Saira", "Archivo", system-ui, sans-serif'
-const sport = (ctx: CanvasRenderingContext2D, size: number, weight = 900, italic = true, spacing = 0) =>
+export const SPORT = '"Saira", "Archivo", system-ui, sans-serif'
+export const sport = (ctx: CanvasRenderingContext2D, size: number, weight = 900, italic = true, spacing = 0) =>
   font(ctx, size, { family: SPORT, weight, italic, spacing })
 
 /** "100m" → "100 METRES", "110m Hurdles" → "110 METRES HURDLES", "Long Jump" → "LONG JUMP" */
-function eventName(d: PosterData) {
+export function eventName(d: PosterData) {
   return upper(d.event.replace(/^(\d+)\s*m\b/i, '$1 metres').replace(/\bmH\b/, ' metres hurdles'))
 }
 
@@ -28,7 +28,7 @@ function verb(d: PosterData) {
 }
 
 /** The three numbers under the mark: always races and podiums, then wins (or PBs, or countries) */
-function trio(d: PosterData): Array<[string, string]> {
+export function trio(d: PosterData): Array<[string, string]> {
   const third: [string, string] = d.wins ? ['Wins', String(d.wins)] : d.pbs ? ['PBs', String(d.pbs)] : ['Countries', String(d.countries)]
   return [[d.field ? 'Comps' : 'Races', String(d.races)], third, ['Podiums', String(d.podiums)]]
 }
@@ -39,7 +39,7 @@ function trio(d: PosterData): Array<[string, string]> {
  * The photo, graded dark and moody: mostly black and white with a little colour left in, crushed
  * where the type goes, a neon glow bleeding in from the corners, thin neon light streaks, grain.
  */
-function backdrop(ctx: CanvasRenderingContext2D, photo: Photo, text: 'left' | 'centre') {
+export function backdrop(ctx: CanvasRenderingContext2D, photo: Photo, text: 'left' | 'centre') {
   drawCover(ctx, photo, 0, 0, W, H, 0.3)
   ctx.globalAlpha = 0.6
   drawCover(ctx, mono(photo, 1.25), 0, 0, W, H, 0.3)
@@ -86,7 +86,7 @@ function backdrop(ctx: CanvasRenderingContext2D, photo: Photo, text: 'left' | 'c
 }
 
 /** A thin neon light streak from (x0,y0) to (x1,y1), bright in the middle and fading at both ends */
-function streak(ctx: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number, width = 3) {
+export function streak(ctx: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number, width = 3) {
   const line = ctx.createLinearGradient(x0, y0, x1, y1)
   line.addColorStop(0, 'rgba(125,255,30,0)')
   line.addColorStop(0.5, 'rgba(160,255,80,0.9)')
@@ -111,7 +111,7 @@ function silver(ctx: CanvasRenderingContext2D, y: number, size: number) {
   return g
 }
 
-function neonFill(ctx: CanvasRenderingContext2D, x0: number, x1: number) {
+export function neonFill(ctx: CanvasRenderingContext2D, x0: number, x1: number) {
   const g = ctx.createLinearGradient(x0, 0, x1, 0)
   g.addColorStop(0, '#b6ff3b')
   g.addColorStop(1, '#7dff1e')
@@ -205,7 +205,7 @@ function bolt(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number) 
 }
 
 /** The frosted glass panel: dark, faintly green, a neon edge fading round, diagonal sheen on the right */
-function glass(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r = 30) {
+export function glass(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r = 30) {
   ctx.save()
   roundRect(ctx, x, y, w, h, r)
   ctx.fillStyle = 'rgba(10,18,6,0.62)'
@@ -240,7 +240,7 @@ function glass(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h
 }
 
 /** Three stats split by hairlines. Label above the value, or below with `valueFirst`. */
-function stats(ctx: CanvasRenderingContext2D, items: Array<[string, string]>, x0: number, x1: number, y: number, { valueFirst = false, italic = true, align = 'center' as CanvasTextAlign } = {}) {
+export function stats(ctx: CanvasRenderingContext2D, items: Array<[string, string]>, x0: number, x1: number, y: number, { valueFirst = false, italic = true, align = 'center' as CanvasTextAlign } = {}) {
   const step = (x1 - x0) / items.length
   items.forEach(([label, value], i) => {
     const cx = align === 'left' ? x0 + i * step + (i ? 34 : 0) : x0 + step * (i + 0.5)
@@ -258,7 +258,7 @@ function stats(ctx: CanvasRenderingContext2D, items: Array<[string, string]>, x0
   })
 }
 
-function footer(ctx: CanvasRenderingContext2D, y = 1640, rules = false) {
+export function footer(ctx: CanvasRenderingContext2D, y = 1640, rules = false) {
   ctx.textAlign = 'center'
   ctx.fillStyle = 'rgba(255,255,255,0.7)'
   sport(ctx, 28, 500, false, 9)

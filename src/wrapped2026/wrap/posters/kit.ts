@@ -389,9 +389,12 @@ export function barcode(ctx: CanvasRenderingContext2D, text: string, x: number, 
 
 export const upper = (text: string) => text.toLocaleUpperCase()
 
+/** Text that pulls in every subset names need (Latin, then the accents: Ž, Ł, Ő, Ğ…) */
+const SAMPLE = 'Aa1 ŽžŠšČčĆćĐđŁłŐőŰűĞğİıŞşÅåØøÆæÉéÑñÜüÖöÄäß'
+
 /** The poster faces beyond Archivo; canvas only uses a web font once it's loaded */
 export async function ensurePosterFonts() {
   const specs = ['400 40px "DM Serif Display"', 'italic 400 40px "DM Serif Display"', '400 40px "Space Mono"', '700 40px "Space Mono"', '400 40px "Permanent Marker"', '700 40px "Instrument Sans"', 'italic 900 40px "Saira"', 'italic 800 40px "Saira"', 'italic 500 40px "Saira"', '400 40px "Saira"', '500 40px "Saira"', '600 40px "Saira"', '700 40px "Saira"']
   await document.fonts.ready
-  await Promise.all([logoReady, ...specs.map((spec) => document.fonts.load(spec).catch(() => []))])
+  await Promise.all([logoReady, ...specs.map((spec) => document.fonts.load(spec, SAMPLE).catch(() => []))])
 }

@@ -13,11 +13,14 @@ import type { WrapStats } from './stats'
  * The scene drives three numbers: how lit they are, how excited, and how many are still there.
  */
 
-const ATLAS = 1024
+const ATLAS = 2048
 const PERSON = { w: 128, h: 192 }
 const VARIANTS = 8
-const SIGN = { w: 256, h: 128, top: 384, perRow: 4 }
-const FLAG = { w: 256, h: 160, top: 640, perRow: 4 }
+/** Signs are big and sharp: they have to read from the track */
+const SIGN = { w: 512, h: 256, top: 384, perRow: 4 }
+const FLAG = { w: 256, h: 160, top: 896, perRow: 4 }
+/** A sign's size in the stands, metres: a big two-handed banner */
+const SIGN_SIZE = { w: 4.2, h: 2.1 }
 /** Country flags take slots 0-3; this one is TrackWrapped's */
 const LOGO_FLAG = 4
 const flagCell = (i: number) => ({ x: (i % FLAG.perRow) * FLAG.w, y: FLAG.top + Math.floor(i / FLAG.perRow) * FLAG.h })
@@ -153,7 +156,8 @@ function drawPerson(ctx: CanvasRenderingContext2D, x: number, y: number, variant
 }
 
 function drawSign(ctx: CanvasRenderingContext2D, x: number, y: number, text: string, style: number) {
-  const pad = 8
+  const k = SIGN.w / 256
+  const pad = 6 * k
   const styles: Array<[string, string]> = [
     ['#f2f2ec', '#111'],
     [NEON_CSS, '#061000'],
@@ -164,15 +168,18 @@ function drawSign(ctx: CanvasRenderingContext2D, x: number, y: number, text: str
   ctx.fillStyle = bg
   ctx.fillRect(x + pad, y + pad, SIGN.w - pad * 2, SIGN.h - pad * 2)
   ctx.strokeStyle = fg
-  ctx.lineWidth = 4
-  ctx.strokeRect(x + pad + 6, y + pad + 6, SIGN.w - pad * 2 - 12, SIGN.h - pad * 2 - 12)
+  ctx.lineWidth = 4 * k
+  ctx.strokeRect(x + pad + 5 * k, y + pad + 5 * k, SIGN.w - (pad + 5 * k) * 2, SIGN.h - (pad + 5 * k) * 2)
   ctx.fillStyle = fg
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
+  // As big as the sign allows: two lines fill it top to bottom
   const lines = text.split('\n')
-  const size = Math.min(...lines.map((line) => fitFont(ctx, line, 900, lines.length > 1 ? 40 : 56, SIGN.w - 44, 14, 0, 'condensed')))
-  fitFont(ctx, lines[0]!, 900, size, SIGN.w - 44, 14, 0, 'condensed')
-  lines.forEach((line, i) => ctx.fillText(line, x + SIGN.w / 2, y + SIGN.h / 2 + (i - (lines.length - 1) / 2) * size * 0.98 + 2))
+  const room = SIGN.w - 36 * k
+  const tall = lines.length > 1 ? 46 * k : 74 * k
+  const size = Math.min(...lines.map((line) => fitFont(ctx, line, 900, tall, room, 14, 0, 'condensed')))
+  fitFont(ctx, lines[0]!, 900, size, room, 14, 0, 'condensed')
+  lines.forEach((line, i) => ctx.fillText(line, x + SIGN.w / 2, y + SIGN.h / 2 + (i - (lines.length - 1) / 2) * size * 0.98 + 2 * k))
 }
 
 function drawFlag(ctx: CanvasRenderingContext2D, x: number, y: number, code: string) {
@@ -321,7 +328,9 @@ const fragmentShader = /* glsl */ `
       color *= 0.55;
     } else {
       // Signs and flags catch the floodlights, kept under the bloom threshold
-      color = m.rgb * 0.6;
+      color = m.rgb * 0.62;
+      // Signs are lit a little more, so they read from the track
+      color *= mix(1.0, 1.3, step(0.5, vKind) * step(vKind, 1.5));
     }
     gl_FragColor = vec4(color * uLight * vShade, 1.0);
   }
@@ -397,18 +406,12 @@ export function createCrowd(scene: THREE.Scene, layout: TrackLayout, stands: Cro
         const base = { x: p.x, y, z: p.z }
         const special = hash(n + 0.63)
         const nearStart = s > -15 && s < 25
-        const holdsSign = signs > 0 && special < (nearStart ? 0.03 : 0.006)
-        const holdsFlag = !holdsSign && row >= 1 && special < (nearStart ? 0.045 : 0.01)
+        const holdsFlag = row >= 1 && special < (nearStart ? 0.045 : 0.01)
         // Whoever holds something has their arms up
         const idle = cellUv(variant * PERSON.w, 0, PERSON.w, PERSON.h)
         const up = cellUv(variant * PERSON.w, PERSON.h, PERSON.w, PERSON.h)
-        push(base, 0.62, 0.93, holdsSign || holdsFlag ? up : idle, up, color, [0, seed, holdsSign || holdsFlag ? 1 : keen, s])
-        if (holdsSign) {
-          const i = Math.floor(hash(n + 0.27) * signs)
-          const front = layout.at(s + jitter, d - sign * 0.12)
-          const c = cellUv((i % SIGN.perRow) * SIGN.w, SIGN.top + Math.floor(i / SIGN.perRow) * SIGN.h, SIGN.w, SIGN.h)
-          push({ x: front.x, y: y + 0.72, z: front.z }, 1.2, 0.6, c, c, color, [1, seed, 1, s])
-        } else if (holdsFlag) {
+        push(base, 0.62, 0.93, holdsFlag ? up : idle, up, color, [0, seed, holdsFlag ? 1 : keen, s])
+        if (holdsFlag) {
           // About one flag in four is TrackWrapped's, the rest the countries raced in
           const pickLogo = countries.length === 0 || hash(n + 0.83) < 0.25
           const i = pickLogo ? LOGO_FLAG : Math.floor(hash(n + 0.27) * countries.length)
@@ -418,6 +421,25 @@ export function createCrowd(scene: THREE.Scene, layout: TrackLayout, stands: Cro
           push({ x: front.x, y: y + 0.78, z: front.z }, 1.3, 0.81, c, c, color, [2, seed, 1, s])
         }
       }
+    }
+  }
+
+  // The signs: big banners held up in the front rows, spaced so none hides another.
+  // Plenty around the start, where the camera lingers; a few down the straight.
+  let k = 0
+  for (const stand of signs ? stands : []) {
+    const sign = Math.sign(stand.outer - stand.inner)
+    const depth = Math.abs(stand.outer - stand.inner)
+    for (let s = stand.from + 2; s < stand.to - 2; s += s > -15 && s < 25 ? 7.5 : 19) {
+      k++
+      const row = k % 2
+      const u = (0.5 + row * ROW_STEP) / depth
+      const d = stand.inner + sign * (0.5 + row * ROW_STEP)
+      const y = STAND_LOW + u * (STAND_HIGH - STAND_LOW)
+      const front = layout.at(s, d - sign * 0.15)
+      const i = Math.floor(hash(k * 2.17 + 0.27) * signs)
+      const c = cellUv((i % SIGN.perRow) * SIGN.w, SIGN.top + Math.floor(i / SIGN.perRow) * SIGN.h, SIGN.w, SIGN.h)
+      push({ x: front.x, y: y + 0.55, z: front.z }, SIGN_SIZE.w, SIGN_SIZE.h, c, c, neon, [1, hash(k + 0.77), 1, s])
     }
   }
 
