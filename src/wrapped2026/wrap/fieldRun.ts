@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import type { DisciplineScene, FrameFx } from '../intro/engine'
 import { clamp01, easeInOutCubic, easeInQuad, easeOutCubic, fadeWindow, hash, ignite, lerp, progress } from '../intro/math'
-import type { RaceHandle, RaceTimeline } from '../intro/scenes/race'
+import type { RaceHandle, RaceTimeline, Station } from '../intro/scenes/race'
 import { straightLayout } from '../intro/stadium/layout'
 import { LANE_W, NEON, aimCamera, baseFovFor, createStadium, pointScaleFor, type TowerSpec } from '../intro/stadium/stadium'
 import { NEON_CSS, fitFont } from './draw'
@@ -14,12 +14,14 @@ import type { WrapStats } from './stats'
  * decisive moment (T.cross) and what follows from the player's timing.
  *
  *   Long jump:  the board, a slow-motion flight, sand, and your mark against your rival's line.
- *   Pole vault: the pole drops as you run, you plant it in the box, it bends and throws you up,
+ *   Pole vault: the pole held high down the runway and lowered in the last strides, the tip dropping
+ *               into the box (the camera dips to watch it stick), then it bends and throws you up,
  *               you look down on the bar from above, then fall back onto the mat and watch it.
  *   Javelin:    the javelin in your hand on the run-up, then a chase camera through the sky over the
  *               sector, and the javelin sticking into the turf at your mark.
- *   Discus:     the walk into the cage, a turn to face the back, the wind-up, a turn and a half
- *               (tap as you come round to face the field), then the discus chased through the sky.
+ *   Discus:     a few steps into the circle, a turn to face the back, the wind-up pose, then a slow
+ *               turn and a half with a story stop at each stage of it (tap as you come round to face
+ *               the field), then the discus chased through the sky.
  *
  * The scene exposes the same RaceHandle as the race engine, so the wrap's gates, ghosts and crowd
  * work unchanged. setOutcome() decides how far (or high) it went, before the moment plays out.
@@ -110,10 +112,10 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
   const flight = longJump ? 1.45 : vault ? 2.1 : discusThrow ? 2.3 : 2.5
   const land = cross + flight
   const title = land + 1.2
-  // Discus: the walk ends at the back of the circle, you turn to face the back, wind up, then spin
-  const arrive = cross - 2.1
-  const turnEnd = cross - 1.65
-  const spinFrom = cross - 1.15
+  // Discus: a few steps to the back of the circle, a turn to face the back, the wind-up, then the spin
+  const arrive = gun + 2.2
+  const turnEnd = arrive + 0.5
+  const spinFrom = turnEnd + 0.9
   // The tap window opens here (WrapRun slows time): you face the back, and the field comes round once
   const lastTurn = cross - 0.45
   // Pole vault: up the pole to the top of the swing, a moment over the bar, then the fall
@@ -289,7 +291,8 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
   }
 
   // ---- Sand spray (long jump), a burst of turf where the discus lands
-  const sandCount = longJump || discusThrow ? 600 : 0
+  // (and sparks off the box as the pole sticks)
+  const sandCount = longJump || discusThrow ? 600 : vault ? 260 : 0
   const sandVelocity = new Float32Array(sandCount * 3)
   const sandSeed = new Float32Array(sandCount)
   for (let i = 0; i < sandCount; i++) {
@@ -304,12 +307,12 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
   sandGeometry.setAttribute('aSeed', new THREE.BufferAttribute(sandSeed, 1))
   const sandUniforms = {
     uTime: { value: 0 },
-    uLand: { value: land },
+    uLand: { value: vault ? cross - 0.02 : land },
     uOrigin: { value: new THREE.Vector3() },
     uScale: { value: 400 },
     uLight: { value: 0 },
-    uColor: { value: discusThrow ? new THREE.Vector3(0.55, 1.0, 0.35) : new THREE.Vector3(0.8, 0.9, 0.62) },
-    uSpread: { value: discusThrow ? 0.45 : 1 },
+    uColor: { value: vault ? new THREE.Vector3(0.95, 1.1, 0.15) : discusThrow ? new THREE.Vector3(0.55, 1.0, 0.35) : new THREE.Vector3(0.8, 0.9, 0.62) },
+    uSpread: { value: vault ? 0.3 : discusThrow ? 0.45 : 1 },
   }
   const sandMaterial = new THREE.ShaderMaterial({
     uniforms: sandUniforms,
@@ -408,8 +411,8 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
       const u = progress(t, turnEnd, spinFrom)
       return Math.PI - 0.7 * easeInOutCubic(u) + 0.35 * Math.sin(u * Math.PI * 2) * (1 - u)
     }
-    // A turn and a bit, faster and faster, to face the back again as time slows
-    if (t <= lastTurn) return SPIN_FROM + (3 * Math.PI - SPIN_FROM) * Math.pow((t - spinFrom) / (lastTurn - spinFrom), 1.6)
+    // A turn and a bit, steady after the first push (the story stops slow it), to face the back again
+    if (t <= lastTurn) return SPIN_FROM + (3 * Math.PI - SPIN_FROM) * Math.pow((t - spinFrom) / (lastTurn - spinFrom), 1.2)
     // The last half turn in slow motion: the field comes round, and that's the release
     if (t <= cross) return 3 * Math.PI + Math.PI * ((t - lastTurn) / (cross - lastTurn))
     return SPIN_TO + 0.5 * easeOutCubic(progress(t, cross, cross + 0.5))
@@ -430,6 +433,46 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
     const u = (t - gun) / (cross - gun)
     return clamp01((0.3 + 1.4 * u) / 1.7)
   }
+  /**
+   * Discus story stops: the first on the walk in (you step through it into the circle), the second in
+   * the wind-up pose, then the rest spread through the spin, each standing inside the cage wherever
+   * you're facing at that moment. The last leaves time to see the prompt before the field comes round.
+   */
+  function stations(count: number): Station[] {
+    const list: Station[] = []
+    const facing = (time: number, distance: number) => {
+      const yaw = spinYaw(time)
+      const here = layout.at(sAt(time), centre)
+      return { time, yaw, distance, x: here.x - Math.sin(yaw) * distance, y: 1.55 + distance * 0.06, z: here.z - Math.cos(yaw) * distance }
+    }
+    const spinCount = Math.max(0, count - 2)
+    const spinTimes = Array.from({ length: spinCount }, (_, k) => spinFrom + ((lastTurn - spinFrom) * (k + 1)) / (spinCount + 0.6))
+    const times = [gun + 1.0, spinFrom - 0.03, ...spinTimes].slice(0, count)
+    times.forEach((time, i) => {
+      const at = progressAt(time)
+      if (i === 0) {
+        const gateS = Math.min(sAt(time) + 3, BACK - 0.25)
+        const p = layout.at(gateS, centre)
+        const distance = gateS - sAt(time)
+        // Shattered as soon as you walk on: up close it would fill the view
+        list.push({ time, passTime: time + 0.15, at, x: p.x, y: 1.55 + distance * 0.06, z: p.z, yaw: 0, distance })
+        return
+      }
+      const stop = facing(time, 2.0)
+      // Gone once you've turned well away from it (or the next one lights up)
+      let passTime = time
+      while (passTime < cross && Math.abs(spinYaw(passTime) - stop.yaw) < 0.85) passTime += 0.01
+      const next = times[i + 1]
+      if (next !== undefined) passTime = Math.min(passTime, next - 0.05)
+      list.push({ ...stop, passTime, at })
+    })
+    return list
+  }
+  /** Discus progress bar: through the walk and the spin, up to the release */
+  function progressAt(t: number) {
+    return clamp01((t - gun) / (lastTurn - gun))
+  }
+
   function timeAtS(target: number) {
     let lo = gun
     let hi = cross
@@ -481,6 +524,8 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
     const p = layout.at(LINE - 0.12, centre)
     return new THREE.Vector3(p.x, 0.03, p.z)
   })()
+  // The sparks fly from the box even if the outcome comes late
+  if (vault) sandUniforms.uOrigin.value.set(boxPoint.x, 0.05, boxPoint.z)
   const poleTip = new THREE.Vector3()
   const poleTop = new THREE.Vector3()
   const poleBow = new THREE.Vector3()
@@ -545,6 +590,12 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
       y = 1.55 - penultimate * (longJump ? 0.15 : 0.08) + Math.abs(Math.sin((t - gun) * 14)) * speed * 0.05
       lookAhead = 30
       lookY = longJump ? 0.6 : vault ? 1.5 : 1.2
+      if (vault) {
+        // Eyes down to the box as the pole comes down into it
+        const dip = easeInOutCubic(progress(t, cross - 0.34, cross - 0.08))
+        lookAhead = lerp(30, 8, dip)
+        lookY = lerp(1.5, 0.2, dip)
+      }
     } else if (longJump) {
       if (t < land) {
         const u = (t - cross) / flight
@@ -686,15 +737,18 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
     const here = layout.at(path.s, path.d)
     // Up the pole looking up, over the bar looking down on it, onto your back looking up at it
     const pitch = keyed(t, [
-      [cross, 0.12],
+      // From looking down at the box (as the run-up camera ends), up the pole
+      [cross, -0.16],
       [cross + 0.42, 0.8],
       [apex, -1.0],
       [hang, -1.15],
       [land, 2.0],
     ])
     const impact = t > land ? Math.exp(-(t - land) * 7) : 0
-    camera.position.set(here.x, path.y, here.z)
-    euler.set(pitch, 0, Math.sin(t * 31) * impact * 0.05)
+    // The jolt as the pole sticks in the box and takes your weight
+    const jolt = t > cross ? Math.exp(-(t - cross) * 12) : 0
+    camera.position.set(here.x, path.y - jolt * 0.05, here.z)
+    euler.set(pitch + Math.sin(t * 53) * jolt * 0.03, 0, Math.sin(t * 31) * impact * 0.05 + Math.sin(t * 47) * jolt * 0.04)
     quaternion.setFromEuler(euler)
     // Then up off the mat and back down the runway, to look at the bar from where you took off
     // (the logo on the mat reads the right way from there)
@@ -754,7 +808,7 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
       const behind = tmp2.set(0.95, -0.12, 0.4)
       let pose = hold
       if (t > arrive) {
-        const wind = t < spinFrom ? Math.sin(Math.PI * progress(t, arrive + 0.2, spinFrom)) : 1
+        const wind = easeInOutCubic(progress(t, arrive + 0.2, spinFrom - 0.25))
         pose = hold.clone().lerp(behind, wind)
         const sweep = easeInOutCubic(progress(t, cross - 0.16, cross))
         pose.lerp(new THREE.Vector3(0.28, 0.02, -0.95), sweep)
@@ -799,21 +853,24 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
     camera.updateMatrixWorld()
     const fwd = tmp.set(0, 0, -1)
     if (t <= cross) {
-      // Carried point up, dropping as you run, then reaching for the box in the last strides
-      const drop = easeInQuad(progress(t, gun, cross - 0.3))
-      const angle = lerp(0.62, 0.04, drop) - reading * 0.5
+      // Carried high, point up, all the way down the runway; lowered over the last strides (as the
+      // slow motion starts), then the tip drops into the box and sticks
+      const lower = easeInOutCubic(progress(t, cross - 0.42, cross - 0.12))
+      const angle = lerp(0.68, 0.1, lower) - reading * 0.5
       const back = new THREE.Vector3(0.34, -0.36 - reading * 0.4, -0.2)
       const dir = new THREE.Vector3(-0.09, Math.sin(angle), -Math.cos(angle)).normalize()
       const bottom = camera.localToWorld(back.clone().addScaledVector(dir, -0.25))
       const tip = camera.localToWorld(back.clone().addScaledVector(dir, poleLength - 0.25))
-      // The plant: the tip goes into the box, the hands up over your head
-      const plant = easeInOutCubic(progress(t, cross - 0.3, cross))
+      // The plant: the tip drops into the box, then (once it's stuck) the hands go up over your head
+      // and the pole starts to bend
+      const plant = easeInQuad(progress(t, cross - 0.17, cross - 0.02))
+      const raise = easeInOutCubic(progress(t, cross - 0.06, cross))
       hands.copy(camera.position).add(new THREE.Vector3(0.3, 0.45, 0)).addScaledVector(fwd, 0.3)
       poleTip.copy(tip).lerp(boxPoint, plant)
-      poleTop.copy(bottom).lerp(hands, plant)
+      poleTop.copy(bottom).lerp(hands, raise)
       poleBow.set(0, 1, 0)
       const length = poleTip.distanceTo(poleTop)
-      const bend = plant * Math.sqrt(Math.max(0, poleLength * poleLength - length * length)) * 0.3
+      const bend = raise * Math.sqrt(Math.max(0, poleLength * poleLength - length * length)) * 0.3
       pole.set(poleTip, poleTop, bend, poleBow, 1 - reading)
       releaseSet = false
       return
@@ -857,6 +914,7 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
       timeAtS,
       startS: RUN_FROM,
       stands,
+      ...(discusThrow ? { stations, progressAt } : {}),
     },
     scene,
     camera,
@@ -869,7 +927,7 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
     },
     setOutcome(next: FieldOutcome) {
       outcome = next
-      const spot = longJump ? layout.at(LINE + next.mark + 1.1, centre) : landingPoint(tmp)
+      const spot = vault ? boxPoint : longJump ? layout.at(LINE + next.mark + 1.1, centre) : landingPoint(tmp)
       sandUniforms.uOrigin.value.set(spot.x, 0.05, spot.z)
       relabel()
     },

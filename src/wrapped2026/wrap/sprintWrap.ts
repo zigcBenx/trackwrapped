@@ -26,6 +26,8 @@ export interface Checkpoint {
   /** Where the gate stands; passing it is the smash */
   gateS: number
   passTime: number
+  /** 0..1 along the progress bar */
+  at: number
 }
 
 const GATE_W = 6.4
@@ -374,10 +376,15 @@ export function createSprintWrap(stats: WrapStats, event: WrapEvent) {
   const gateAhead = field ? Math.min(6, spacing * 0.75) : 9
   // A touch smaller on the runway: the field is narrow and the gate's edges would crop on a phone
   const gateScale = (gateAhead / 9) * (field ? 0.9 : 1)
+  // Or wherever the scene puts them (the discus: one at each stage of the spin)
+  const stations = race.stations?.(chapters.length) ?? null
+  const runFrom = race.sAt(T.gun)
   const checkpoints: Checkpoint[] = chapters.map((chapter, i) => {
+    const station = stations?.[i]
+    if (station) return { kind: chapter.kind, chapter, s: race.sAt(station.time), time: station.time, gateS: Infinity, passTime: station.passTime, at: station.at }
     const s = race.startS + (0.06 + (i * 0.76) / Math.max(1, chapters.length - 1)) * span
     const gateS = s + gateAhead
-    return { kind: chapter.kind, chapter, s, time: race.timeAtS(s), gateS, passTime: race.timeAtS(gateS) }
+    return { kind: chapter.kind, chapter, s, time: race.timeAtS(s), gateS, passTime: race.timeAtS(gateS), at: (s - runFrom) / (race.finishS - runFrom) }
   })
 
   const gateGeometry = new THREE.PlaneGeometry(GATE_W, GATE_H)
@@ -396,6 +403,15 @@ export function createSprintWrap(stats: WrapStats, event: WrapEvent) {
       side: THREE.DoubleSide,
     })
     const mesh = new THREE.Mesh(gateGeometry, material)
+    mesh.renderOrder = 10
+    race.scene.add(mesh)
+    const station = stations?.[checkpoints.indexOf(checkpoint)]
+    if (station) {
+      mesh.scale.setScalar((station.distance / 9) * 0.9)
+      mesh.position.set(station.x, station.y, station.z)
+      mesh.rotation.y = station.yaw
+      return { mesh, uniforms, texture, material }
+    }
     // Straight down the camera's line of sight at the stop, so on a bend it isn't off to one side
     const from = race.layout.at(checkpoint.s, race.cameraD)
     const sight = race.layout.at(checkpoint.s + (event.bend ? 28 : 55), race.cameraD)
@@ -407,8 +423,6 @@ export function createSprintWrap(stats: WrapStats, event: WrapEvent) {
     mesh.position.set(from.x + (dx / length) * gateAhead, (0.85 + GATE_H / 2) * gateScale, from.z + (dz / length) * gateAhead)
     mesh.rotation.y = Math.atan2(-dx, -dz)
     // Drawn after the floodlight sprites so the opaque panel really covers them
-    mesh.renderOrder = 10
-    race.scene.add(mesh)
     return { mesh, uniforms, texture, material }
   })
 
@@ -456,7 +470,8 @@ export function createSprintWrap(stats: WrapStats, event: WrapEvent) {
     race.layout,
     race.stands.map((stand) =>
       // Straights: only the stretch the camera sees
-      event.bend ? stand : { ...stand, from: Math.max(stand.from, race.startS - 30), to: Math.min(stand.to, race.finishS + 90) },
+      // (The discus flies far beyond where the walk ends)
+      event.bend ? stand : { ...stand, from: Math.max(stand.from, race.startS - 30), to: Math.min(stand.to, race.finishS + (stations ? 120 : 90)) },
     ),
     stats,
   )
@@ -489,7 +504,7 @@ export function createSprintWrap(stats: WrapStats, event: WrapEvent) {
     let reading = 0
     checkpoints.forEach((checkpoint, i) => {
       const gate = gates[i]!
-      const passed = cameraS > checkpoint.gateS - 0.4
+      const passed = checkpoint.gateS === Infinity ? t > checkpoint.passTime : cameraS > checkpoint.gateS - 0.4
       gate.uniforms.uTime.value = t
       // Lights up as you arrive, not before: the previous stop must have the screen to itself
       // Flickers on while slowing in and is fully lit by the stop (race time nearly freezes there)
@@ -525,7 +540,7 @@ export function createSprintWrap(stats: WrapStats, event: WrapEvent) {
         : 0
     }
 
-    if (stats.pastSelf) {
+    if (stats.pastSelf && !stations) {
       // Past you shows up for the best day, then fades once that chapter is behind you
       const pastLevel = ignite(t, bestDayAt - 0.14, 41, 0.12) * (1 - progress(t, bestDayPass - 0.06, bestDayPass + 0.04))
       const pastS = race.sAt(t + pastLead)

@@ -702,7 +702,7 @@ function onFrame(t: number) {
   })
 
   const start = wrap.race.sAt(T.gun)
-  const fraction = t <= T.gun ? 0 : clamp01((wrap.race.sAt(t) - start) / (wrap.race.finishS - start))
+  const fraction = t <= T.gun ? 0 : clamp01(wrap.race.progressAt ? wrap.race.progressAt(t) : (wrap.race.sAt(t) - start) / (wrap.race.finishS - start))
   if (progressDot.value) progressDot.value.style.left = `${fraction * 100}%`
 
   // The verdict: at the line for runs, once it lands for jumps and throws
@@ -749,9 +749,8 @@ onMounted(async () => {
       chapter: checkpoint.chapter,
     })),
   ]
-  const start = wrap.race.sAt(T.gun)
   ticks.value = wrap.checkpoints.map((checkpoint) => ({
-    at: ((checkpoint.s - start) / (wrap!.race.finishS - start)) * 100,
+    at: checkpoint.at * 100,
     mood: checkpoint.chapter.mood,
   }))
   player = createIntroPlayer(canvas.value, wrap.scene, onFrame)

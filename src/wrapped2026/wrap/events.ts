@@ -71,8 +71,9 @@ export function eventFor(discipline: string, sex: 'M' | 'W' | null | undefined):
     case 'Javelin Throw':
       return { key: 'Javelin Throw', kind: 'throw', style: 'javelin', title: 'JAVELIN', distance: 34, runTime: 3.0 }
     case 'Discus Throw':
-      // The walk to the circle, the turn to face the back, the wind-up, then a turn and a half
-      return { key: 'Discus Throw', kind: 'throw', style: 'discus', title: 'DISCUS', distance: 26, runTime: 5.0 }
+      // A few steps into the circle, the turn to face the back, the wind-up, then a slow turn and a half
+      // with a story stop at each stage of it
+      return { key: 'Discus Throw', kind: 'throw', style: 'discus', title: 'DISCUS', distance: 5, runTime: 7.3 }
     default:
       return null
   }

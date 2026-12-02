@@ -161,6 +161,31 @@ export interface RaceHandle {
   startS: number
   /** The stands, for anything that fills them */
   stands: Array<{ from: number; to: number; inner: number; outer: number }>
+  /**
+   * Story stops that don't lie along the run (the discus spin): when each one is read, where its gate
+   * stands and which way it faces. Without this the stops are spread along the run.
+   */
+  stations?(count: number): Station[]
+  /** 0..1 through the approach, for the progress bar (otherwise the distance covered) */
+  progressAt?(t: number): number
+}
+
+/** A story stop placed by the scene itself */
+export interface Station {
+  /** When it is read (the scene slows to a stop here) */
+  time: number
+  /** When it is gone (passed through, or turned away from) */
+  passTime: number
+  /** 0..1 along the progress bar */
+  at: number
+  /** The gate's centre */
+  x: number
+  y: number
+  z: number
+  /** The gate's rotation about y: it faces back along this direction, towards the camera */
+  yaw: number
+  /** How far from the camera it stands, which sets its size */
+  distance: number
 }
 
 export function createRace(o: RaceOptions): DisciplineScene & { race: RaceHandle } {
