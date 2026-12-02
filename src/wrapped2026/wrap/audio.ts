@@ -144,6 +144,88 @@ export function createStadiumAudio() {
 
   const now = () => ctx?.currentTime ?? 0
 
+  /** The starter's pistol, with its echo off the stands */
+  function shot(t: number, level: number) {
+    noiseBurst(t, 0.25, 'highpass', 900, level)
+    tone(t, 140, 0.25, 0.6 * level, 'triangle', 50)
+    noiseBurst(t + 0.18, 0.4, 'bandpass', 1200, 0.25 * level, 0.8)
+    noiseBurst(t + 0.42, 0.5, 'bandpass', 900, 0.1 * level, 0.8)
+  }
+
+  /**
+   * The crowd let down: a low "ohhh" from the whole stand, sliding down and dying away. Many quiet
+   * voices under a broad murmur, so it reads as a stadium rather than any one person.
+   */
+  function groan(t: number, length: number) {
+    if (!ctx || !master || !noise) return
+    const out = ctx.createGain()
+    out.gain.setValueAtTime(0.0001, t)
+    out.gain.exponentialRampToValueAtTime(1, t + 0.3)
+    out.gain.setValueAtTime(1, t + length * 0.4)
+    out.gain.exponentialRampToValueAtTime(0.0001, t + length)
+    // Far away: soft top and a slap of echo off the far stand
+    const air = ctx.createBiquadFilter()
+    air.type = 'lowpass'
+    air.frequency.value = 2200
+    out.connect(air).connect(master)
+    const echo = ctx.createDelay(1)
+    echo.delayTime.value = 0.23
+    const echoGain = ctx.createGain()
+    echoGain.gain.value = 0.3
+    air.connect(echo).connect(echoGain).connect(master)
+
+    // The murmur under it, darkening as it fades
+    const body = ctx.createBufferSource()
+    body.buffer = noise
+    body.loop = true
+    const band = ctx.createBiquadFilter()
+    band.type = 'bandpass'
+    band.Q.value = 0.7
+    band.frequency.setValueAtTime(650, t)
+    band.frequency.exponentialRampToValueAtTime(380, t + length)
+    const bodyGain = ctx.createGain()
+    bodyGain.gain.value = 0.7
+    body.connect(band).connect(bodyGain).connect(out)
+    body.start(t, Math.random())
+    body.stop(t + length + 0.1)
+
+    // "Ohhh" and "awww": each voice starts a touch high and slides down
+    const vowels = [
+      [570, 840], // "oh"
+      [640, 1190], // "aw"
+      [500, 900],
+    ]
+    for (let i = 0; i < 34; i++) {
+      const start = t + Math.random() * 0.3
+      const end = start + length * (0.7 + Math.random() * 0.3)
+      const female = Math.random() < 0.4
+      const base = female ? 260 + Math.random() * 120 : 115 + Math.random() * 70
+      const osc = ctx.createOscillator()
+      osc.type = 'sawtooth'
+      osc.frequency.setValueAtTime(base * 1.12, start)
+      osc.frequency.exponentialRampToValueAtTime(base * (0.62 + Math.random() * 0.12), end)
+      const gain = ctx.createGain()
+      const level = (0.014 + Math.random() * 0.014) * (female ? 0.7 : 1)
+      gain.gain.setValueAtTime(0.0001, start)
+      gain.gain.exponentialRampToValueAtTime(level, start + 0.2 + Math.random() * 0.2)
+      gain.gain.exponentialRampToValueAtTime(0.0001, end)
+      const [f1, f2] = vowels[Math.floor(Math.random() * vowels.length)]!
+      for (const [frequency, q] of [
+        [f1!, 6],
+        [f2!, 8],
+      ] as const) {
+        const formant = ctx.createBiquadFilter()
+        formant.type = 'bandpass'
+        formant.frequency.value = frequency * (0.94 + Math.random() * 0.12)
+        formant.Q.value = q
+        osc.connect(formant).connect(gain)
+      }
+      gain.connect(out)
+      osc.start(start)
+      osc.stop(end + 0.05)
+    }
+  }
+
   return {
     unlock,
     get muted() {
@@ -189,17 +271,20 @@ export function createStadiumAudio() {
     },
 
     gun() {
-      const t = now()
-      noiseBurst(t, 0.25, 'highpass', 900, 1.0)
-      tone(t, 140, 0.25, 0.6, 'triangle', 50)
-      // Echo off the stands
-      noiseBurst(t + 0.18, 0.4, 'bandpass', 1200, 0.25, 0.8)
-      noiseBurst(t + 0.42, 0.5, 'bandpass', 900, 0.1, 0.8)
+      shot(now(), 1)
     },
 
-    whistle() {
+    /**
+     * A false start, as in a real stadium: the gun, then straight away the recall gun (the second
+     * shot that calls the field back), and the crowd's groan.
+     */
+    falseStart() {
+      if (!ctx || !master || !noise) return
       const t = now()
-      for (let i = 0; i < 6; i++) tone(t + i * 0.07, i % 2 ? 2900 : 3300, 0.07, 0.18, 'square')
+      // (the two shots overlap their echoes, so each a touch quieter than the start gun)
+      shot(t, 0.8)
+      shot(t + 0.38, 0.85)
+      groan(t + 0.55, 2.4)
     },
 
     /** A burst of speed */

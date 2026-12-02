@@ -12,6 +12,7 @@ import { ensureFonts } from '../wrap/draw'
 import { createPhotoFinish } from '../wrap/photoFinish'
 import { readingMs, storyRuns, type Chapter } from '../wrap/story'
 import { funFacts } from '../wrap/funFacts'
+import ProPhotos from './ProPhotos.vue'
 import SpotifyDock from './SpotifyDock.vue'
 import WrapOnboarding from './WrapOnboarding.vue'
 import { actionFor, FIELD_RULES, type WrapEvent } from '../wrap/events'
@@ -72,6 +73,8 @@ const cards = shallowRef<Array<{ kind: string; label: string; url: string; blob:
 const userPhoto = shallowRef<Photo | null>(null)
 const photoInput = ref<HTMLInputElement>()
 const photoBusy = ref(false)
+/** The AI photo pack sheet */
+const proOpen = ref(false)
 const photoError = ref('')
 /** The final stadium frame: the posters' backdrop until a photo is added */
 let shareBackground: HTMLCanvasElement | null = null
@@ -217,15 +220,17 @@ function falseStart() {
   clearTimeout(gunTimer)
   clearTimeout(autoLaunchTimer)
   clearInterval(heartbeatTimer)
-  audio.whistle()
-  vibrate(200)
+  // The gun, the recall gun, and the stands groaning
+  audio.falseStart()
+  vibrate([60, 300, 60])
   falseStarts.value++
   phase.value = 'penalty'
   player.setRate(0)
   penaltyTimer = window.setTimeout(() => {
     player?.seek(wrap!.race.timeline.set + 0.6)
     enterHold()
-  }, 1700)
+    // Long enough for the recall gun and the groan to die away before "set" again
+  }, 2300)
 }
 
 // ---- The start list: the camera rests on your lane and the commentator reads your profile
@@ -423,10 +428,10 @@ interface CardJob {
   render: () => HTMLCanvasElement
 }
 
-/** The twenty photo posters, numbered so testers can vote for them */
-function posterJobs(): CardJob[] {
+/** The photo posters, numbered so testers can vote for them (`featured`: only the pro set, or only the rest) */
+function posterJobs(featured?: boolean): CardJob[] {
   const data = posterData(props.stats, reaction.value)
-  return POSTERS.map((design) => ({
+  return POSTERS.filter((design) => featured === undefined || Boolean(design.featured) === featured).map((design) => ({
     kind: `poster-${design.no}`,
     label: `${design.no} · ${design.name}`,
     render: () => renderPoster(design, data, userPhoto.value ?? shareBackground),
@@ -462,7 +467,8 @@ async function startShare() {
     ['archetype', 'Athlete type'],
   ]
   await ensurePosterFonts()
-  const jobs: CardJob[] = [...kinds.map(([kind, name]) => ({ kind, label: name, render: () => renderCard(kind, input) })), ...posterJobs()]
+  // The pro set leads the deck, then the classic cards, then the rest of the posters
+  const jobs: CardJob[] = [...posterJobs(true), ...kinds.map(([kind, name]) => ({ kind, label: name, render: () => renderCard(kind, input) })), ...posterJobs(false)]
   cardsTotal.value = jobs.length
   cards.value = []
   activeCard.value = 0
@@ -490,13 +496,27 @@ async function addPhoto(event: Event) {
   if (!file) return
   photoError.value = ''
   photoBusy.value = true
+  let photo: Photo
   try {
-    userPhoto.value = await loadPhoto(file)
+    photo = await loadPhoto(file)
   } catch {
     photoError.value = 'That photo didn’t open. Try another one.'
     photoBusy.value = false
     return
   }
+  await applyPhoto(photo)
+}
+
+/** The AI pack's pick goes behind the cards just like a photo of your own */
+function usePro(photo: Photo) {
+  proOpen.value = false
+  photoError.value = ''
+  photoBusy.value = true
+  void applyPhoto(photo)
+}
+
+async function applyPhoto(photo: Photo) {
+  userPhoto.value = photo
   // Show the first poster while the rest repaint
   const first = cards.value.findIndex((card) => card.kind.startsWith('poster-'))
   if (first >= 0) focusCard(first, false)
@@ -930,10 +950,13 @@ onBeforeUnmount(() => {
       <header class="share-head">
         <p class="eyebrow-text">Your {{ SEASON }}, wrapped</p>
         <p class="share-title">{{ cards.length ? `${cardsTotal} cards for your story` : 'Printing your cards…' }}</p>
-        <label class="photo-pick" :class="{ busy: photoBusy }">
-          <input ref="photoInput" type="file" accept="image/*" class="photo-input" :disabled="photoBusy" @change="addPhoto" />
-          <span>{{ photoBusy ? 'Adding your photo…' : userPhoto ? '↻ Change your photo' : '＋ Add your photo' }}</span>
-        </label>
+        <div class="photo-row">
+          <label class="photo-pick" :class="{ busy: photoBusy }">
+            <input ref="photoInput" type="file" accept="image/*" class="photo-input" :disabled="photoBusy" @change="addPhoto" />
+            <span>{{ photoBusy ? 'Adding…' : userPhoto ? '↻ Your photo' : '＋ Your photo' }}</span>
+          </label>
+          <button type="button" class="photo-pick pro-pick" :disabled="photoBusy" @click="proOpen = true">✦ Pro photos <small>AI</small></button>
+        </div>
         <p class="photo-note" :class="{ bad: photoError }">{{ photoError || 'Goes behind the posters. Stays on your phone.' }}</p>
       </header>
       <div v-if="cards.length" ref="deck" class="deck" @scroll.passive="onDeckScroll">
@@ -968,6 +991,7 @@ onBeforeUnmount(() => {
         <a :href="`/cards${props.stats.athleteId ? `?athlete=${props.stats.athleteId}` : ''}`">Vote on the designs</a>
       </p>
     </section>
+    <ProPhotos v-if="proOpen" :photo="userPhoto" @close="proOpen = false" @use="usePro" />
     <!-- Their own soundtrack: while it plays, the game's chords step aside -->
     <SpotifyDock ref="spotify" :in-game="phase !== 'enter'" @playing="audio.setMusicMode" />
   </div>
@@ -1756,6 +1780,34 @@ p {
 
 .photo-pick.busy {
   opacity: 0.7;
+}
+
+.photo-row {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+}
+
+.photo-row .photo-pick {
+  padding: 10px 14px;
+  font-size: 0.74rem;
+  white-space: nowrap;
+}
+
+/* The upsell: same shape as "add your photo", filled neon so it reads as the premium one */
+.pro-pick {
+  color: #061200;
+  background: var(--color-neon);
+  border-color: var(--color-neon);
+  box-shadow: 0 0 18px rgba(125, 255, 30, 0.35);
+}
+
+.pro-pick small {
+  margin-left: 4px;
+  padding: 2px 5px;
+  border-radius: 6px;
+  font-size: 0.62rem;
+  background: rgba(0, 0, 0, 0.18);
 }
 
 .photo-input {

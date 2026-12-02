@@ -2,6 +2,7 @@ import { bib, cover, giantNumber, sticker, tradingCard } from './designs1'
 import { cautionTape, polaroid, receipt, resultsBoard, swiss } from './designs2'
 import { chrome, duo, fightNight, grit, neon } from './designs3'
 import { moviePoster, passport, progression, stadiumClock, tarot } from './designs4'
+import { inNumbers, trackWrapped, trackYourYear } from './designs5'
 import { H, W, type PosterData, type Photo } from './kit'
 
 export { ensurePosterFonts, loadPhoto, posterData, type PosterData, type Photo } from './kit'
@@ -16,6 +17,8 @@ export interface PosterDesign {
   no: string
   name: string
   draw: (ctx: CanvasRenderingContext2D, data: PosterData, photo: Photo) => void
+  /** The pro set: dealt first, ahead of every other card */
+  featured?: boolean
 }
 
 const list: Array<[string, PosterDesign['draw']]> = [
@@ -39,9 +42,13 @@ const list: Array<[string, PosterDesign['draw']]> = [
   ['Tarot', tarot],
   ['Stadium clock', stadiumClock],
   ['Movie poster', moviePoster],
+  ['Track your year', trackYourYear],
+  ['Track Wrapped', trackWrapped],
+  ['In numbers', inNumbers],
 ]
+const FEATURED = new Set(['Track your year', 'Track Wrapped', 'In numbers'])
 
-export const POSTERS: PosterDesign[] = list.map(([name, draw], i) => ({ no: String(i + 1).padStart(2, '0'), name, draw }))
+export const POSTERS: PosterDesign[] = list.map(([name, draw], i) => ({ no: String(i + 1).padStart(2, '0'), name, draw, featured: FEATURED.has(name) }))
 
 let standIn: HTMLCanvasElement | null = null
 

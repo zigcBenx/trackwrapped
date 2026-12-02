@@ -42,6 +42,8 @@ export interface PosterData {
   sbDate: string | null
   sbMeet: string | null
   sbWind: number | null
+  /** The season best is also an all-time best */
+  sbIsPb: boolean
   races: number
   /** "races" or "comps" */
   racesWord: string
@@ -126,6 +128,7 @@ export function posterData(stats: WrapStats, reaction: number | null = null): Po
     sbDate: stats.seasonBestAt?.date ?? stats.bestDay?.date ?? null,
     sbMeet: stats.seasonBestAt?.competition ?? stats.bestDay?.competition ?? null,
     sbWind: stats.seasonBestAt?.wind ?? stats.bestDay?.wind ?? null,
+    sbIsPb: !stats.pastSelf && stats.personalBests > 0,
     races: stats.races,
     racesWord: field ? 'comps' : 'races',
     meets: stats.tour?.length ?? stats.races,
@@ -378,7 +381,7 @@ export const upper = (text: string) => text.toLocaleUpperCase()
 
 /** The poster faces beyond Archivo; canvas only uses a web font once it's loaded */
 export async function ensurePosterFonts() {
-  const specs = ['400 40px "DM Serif Display"', 'italic 400 40px "DM Serif Display"', '400 40px "Space Mono"', '700 40px "Space Mono"', '400 40px "Permanent Marker"', '700 40px "Instrument Sans"']
+  const specs = ['400 40px "DM Serif Display"', 'italic 400 40px "DM Serif Display"', '400 40px "Space Mono"', '700 40px "Space Mono"', '400 40px "Permanent Marker"', '700 40px "Instrument Sans"', 'italic 900 40px "Saira"', 'italic 800 40px "Saira"', 'italic 500 40px "Saira"', '400 40px "Saira"', '500 40px "Saira"', '600 40px "Saira"', '700 40px "Saira"']
   await document.fonts.ready
   await Promise.all([logoReady, ...specs.map((spec) => document.fonts.load(spec).catch(() => []))])
 }

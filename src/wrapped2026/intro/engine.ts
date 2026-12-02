@@ -151,7 +151,7 @@ export interface IntroPlayer {
 }
 
 /** The softest the scene gets on a struggling phone (in device pixels per CSS pixel) */
-const MIN_RATIO = 0.7
+const MIN_RATIO = 0.75
 const QUALITY_KEY = 'tw-quality'
 function readQuality() {
   try {
@@ -220,22 +220,26 @@ export function createIntroPlayer(
   // Compile every shader now, not the first time each thing comes into view mid-run
   renderer.compile(intro.scene, intro.camera)
 
-  // Frame times while the scene plays: if the typical frame misses ~48fps, step the resolution down.
-  // A step that doesn't make frames faster (the phone is busy elsewhere, not drawing) is undone, and
-  // then the resolution is left alone: softer for nothing would be worse.
+  // Frame times in the first seconds at full speed (the stadium lighting up, the walk to the blocks):
+  // if the typical frame misses ~48fps, step the resolution down, at most twice, then leave it alone
+  // for the rest of the run. Resizing mid-race (or in bullet time) is never worth the risk of a hitch.
+  // A step that doesn't make frames faster (the phone is busy elsewhere, not drawing) is undone.
+  const LEVELS = [2, 1.5, 1, 0.75].filter((level) => level < maxRatio)
   const samples: number[] = []
-  let warmup = 90
-  let settled = false
+  let warmup = 60
+  /** Frames left in which a decision may still be made */
+  let budget = 600
+  let steps = 0
   let before: { ratio: number; typical: number } | null = null
   function adapt(dtMs: number) {
-    // Not in the first frames (still settling), not on one-off stalls (a tab switch, a card printing),
-    // and not in the slow-motion moment that is timed by the player's tap
-    if (settled) return
+    if (budget <= 0) return
+    // Only at full speed, and not on one-off stalls (a tab switch, a card printing)
+    if (rate !== 1 || frozenAt !== null || dtMs > 150) return
+    budget--
     if (warmup > 0) {
       warmup--
       return
     }
-    if (dtMs > 150 || (rate > 0.05 && rate < 0.95)) return
     samples.push(dtMs)
     if (samples.length < 40) return
     samples.sort((a, b) => a - b)
@@ -243,17 +247,20 @@ export function createIntroPlayer(
     samples.length = 0
     if (before && typical > before.typical * 0.88) {
       ratio = before.ratio
-      settled = true
+      budget = 0
       writeQuality(ratio)
       resize()
       return
     }
-    if (typical <= 21 || ratio <= MIN_RATIO) {
+    const next = LEVELS.find((level) => level < ratio - 0.01)
+    if (typical <= 21 || next === undefined || steps >= 2) {
       before = null
+      if (steps) budget = 0
       return
     }
     before = { ratio, typical }
-    ratio = Math.max(MIN_RATIO, ratio > 1 ? ratio - 0.25 : ratio - 0.15)
+    ratio = next
+    steps++
     writeQuality(ratio)
     resize()
     // Give the new size a moment before judging it
