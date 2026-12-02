@@ -5,7 +5,7 @@ import { sql } from '@vercel/postgres'
  * POST saves one vote; GET returns the tally. No names or emails, just the picks.
  */
 
-const DESIGNS = 20
+const DESIGNS = 28
 
 function validPicks(picks) {
   if (!Array.isArray(picks) || picks.length < 1 || picks.length > 3) return null

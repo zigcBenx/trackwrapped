@@ -3,6 +3,7 @@ import { cautionTape, polaroid, receipt, resultsBoard, swiss } from './designs2'
 import { chrome, duo, fightNight, grit, neon } from './designs3'
 import { moviePoster, passport, progression, stadiumClock, tarot } from './designs4'
 import { inNumbers, trackWrapped, trackYourYear } from './designs5'
+import { filmStill, glowUp, hotTakes, theGrind, topFive } from './designs6'
 import { H, W, type PosterData, type Photo } from './kit'
 
 export { ensurePosterFonts, loadPhoto, posterData, type PosterData, type Photo } from './kit'
@@ -17,8 +18,8 @@ export interface PosterDesign {
   no: string
   name: string
   draw: (ctx: CanvasRenderingContext2D, data: PosterData, photo: Photo) => void
-  /** The pro set: dealt first, ahead of every other card */
-  featured?: boolean
+  /** Dealt first, ahead of every other card, in this order (1 first) */
+  featured?: number
 }
 
 const list: Array<[string, PosterDesign['draw']]> = [
@@ -45,10 +46,21 @@ const list: Array<[string, PosterDesign['draw']]> = [
   ['Track your year', trackYourYear],
   ['Track Wrapped', trackWrapped],
   ['In numbers', inNumbers],
+  ['Top five', topFive],
+  ['The grind', theGrind],
+  ['Glow up', glowUp],
+  ['Film still', filmStill],
+  ['Hot takes', hotTakes],
 ]
-const FEATURED = new Set(['Track your year', 'Track Wrapped', 'In numbers'])
+/** Dealt first, alternating the pro set with the five with their own personalities */
+const FEATURED = ['Track your year', 'Top five', 'Glow up', 'Film still', 'The grind', 'Hot takes', 'Track Wrapped', 'In numbers']
 
-export const POSTERS: PosterDesign[] = list.map(([name, draw], i) => ({ no: String(i + 1).padStart(2, '0'), name, draw, featured: FEATURED.has(name) }))
+export const POSTERS: PosterDesign[] = list.map(([name, draw], i) => ({
+  no: String(i + 1).padStart(2, '0'),
+  name,
+  draw,
+  featured: FEATURED.includes(name) ? FEATURED.indexOf(name) + 1 : undefined,
+}))
 
 let standIn: HTMLCanvasElement | null = null
 

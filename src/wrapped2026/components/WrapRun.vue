@@ -73,8 +73,9 @@ const cards = shallowRef<Array<{ kind: string; label: string; url: string; blob:
 const userPhoto = shallowRef<Photo | null>(null)
 const photoInput = ref<HTMLInputElement>()
 const photoBusy = ref(false)
-/** The AI photo pack sheet */
+/** The AI photo pack sheet: open now, and opened at all */
 const proOpen = ref(false)
+const proOpened = ref(false)
 const photoError = ref('')
 /** The final stadium frame: the posters' backdrop until a photo is added */
 let shareBackground: HTMLCanvasElement | null = null
@@ -431,7 +432,9 @@ interface CardJob {
 /** The photo posters, numbered so testers can vote for them (`featured`: only the pro set, or only the rest) */
 function posterJobs(featured?: boolean): CardJob[] {
   const data = posterData(props.stats, reaction.value)
-  return POSTERS.filter((design) => featured === undefined || Boolean(design.featured) === featured).map((design) => ({
+  return POSTERS.filter((design) => featured === undefined || Boolean(design.featured) === featured)
+    .sort((a, b) => (a.featured ?? 99) - (b.featured ?? 99))
+    .map((design) => ({
     kind: `poster-${design.no}`,
     label: `${design.no} · ${design.name}`,
     render: () => renderPoster(design, data, userPhoto.value ?? shareBackground),
@@ -955,7 +958,7 @@ onBeforeUnmount(() => {
             <input ref="photoInput" type="file" accept="image/*" class="photo-input" :disabled="photoBusy" @change="addPhoto" />
             <span>{{ photoBusy ? 'Adding…' : userPhoto ? '↻ Your photo' : '＋ Your photo' }}</span>
           </label>
-          <button type="button" class="photo-pick pro-pick" :disabled="photoBusy" @click="proOpen = true">✦ Pro photos <small>AI</small></button>
+          <button type="button" class="photo-pick pro-pick" :disabled="photoBusy" @click="proOpen = proOpened = true">✦ Pro photos <small>AI</small></button>
         </div>
         <p class="photo-note" :class="{ bad: photoError }">{{ photoError || 'Goes behind the posters. Stays on your phone.' }}</p>
       </header>
@@ -991,7 +994,8 @@ onBeforeUnmount(() => {
         <a :href="`/cards${props.stats.athleteId ? `?athlete=${props.stats.athleteId}` : ''}`">Vote on the designs</a>
       </p>
     </section>
-    <ProPhotos v-if="proOpen" :photo="userPhoto" @close="proOpen = false" @use="usePro" />
+    <!-- Kept once opened, so a pack that's made (or on its way) isn't lost by closing the sheet -->
+    <ProPhotos v-if="proOpened" v-show="proOpen" :photo="userPhoto" :discipline="props.stats.discipline" @close="proOpen = false" @use="usePro" />
     <!-- Their own soundtrack: while it plays, the game's chords step aside -->
     <SpotifyDock ref="spotify" :in-game="phase !== 'enter'" @playing="audio.setMusicMode" />
   </div>

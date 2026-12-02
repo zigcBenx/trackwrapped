@@ -44,6 +44,12 @@ export interface PosterData {
   sbWind: number | null
   /** The season best is also an all-time best */
   sbIsPb: boolean
+  /** The all-time best from an earlier season, when this one didn't beat it */
+  pastBest: { mark: string; year: number } | null
+  /** Races per month, January first */
+  perMonth: number[]
+  /** The competition the season best came at, and where they finished there */
+  sbPlace: number | null
   races: number
   /** "races" or "comps" */
   racesWord: string
@@ -129,6 +135,9 @@ export function posterData(stats: WrapStats, reaction: number | null = null): Po
     sbMeet: stats.seasonBestAt?.competition ?? stats.bestDay?.competition ?? null,
     sbWind: stats.seasonBestAt?.wind ?? stats.bestDay?.wind ?? null,
     sbIsPb: !stats.pastSelf && stats.personalBests > 0,
+    pastBest: stats.pastSelf ? { mark: stats.pastSelf.mark, year: stats.pastSelf.year } : null,
+    perMonth: stats.racesPerMonth?.length === 12 ? stats.racesPerMonth : new Array<number>(12).fill(0),
+    sbPlace: stats.bestDay?.place ?? null,
     races: stats.races,
     racesWord: field ? 'comps' : 'races',
     meets: stats.tour?.length ?? stats.races,
@@ -145,7 +154,8 @@ export function posterData(stats: WrapStats, reaction: number | null = null): Po
     archetype: stats.archetype,
     marks,
     progress,
-    roasts: funFacts(stats, 4),
+    // Not the rival: they get one card of their own, not a cameo on the posters
+    roasts: funFacts(stats, 5).filter((fact) => !/rival/i.test(fact.label)).slice(0, 4),
     tour,
     reaction: reaction ?? stats.raceReaction?.seconds ?? null,
     avgWind: winds.length ? winds.reduce((a, b) => a + b, 0) / winds.length : null,

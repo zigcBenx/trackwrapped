@@ -1,6 +1,6 @@
 import { fileURLToPath, URL } from 'node:url'
 
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import vueJsx from '@vitejs/plugin-vue-jsx'
 import vueDevTools from 'vite-plugin-vue-devtools'
@@ -74,6 +74,29 @@ export default defineConfig({
             if (req.method === 'POST') console.log('[poster-votes] (local, not saved)', body)
             res.setHeader('Content-Type', 'application/json')
             res.end(JSON.stringify(req.method === 'POST' ? { success: true } : { voters: 0, tally: {} }))
+            return
+          }
+
+          // The AI photo pack: the real generation (the key comes from .env.local), without the daily limits
+          if (req.url?.startsWith('/api/pro-photo') && req.method === 'POST') {
+            let body = ''
+            for await (const chunk of req) body += chunk
+            const { STYLE_NAMES, generate, validPhoto } = await import('./api/_lib/proPhoto.js')
+            const apiKey = loadEnv('development', process.cwd(), '').OPENROUTER_API_KEY
+            res.setHeader('Content-Type', 'application/json')
+            const send = (status: number, payload: object) => {
+              res.statusCode = status
+              res.end(JSON.stringify(payload))
+            }
+            try {
+              const { photo, style, discipline } = JSON.parse(body || '{}')
+              if (!apiKey) return send(503, { error: 'Pro photos aren’t switched on yet (OPENROUTER_API_KEY in .env.local).' })
+              if (!STYLE_NAMES.includes(style) || !validPhoto(photo)) return send(400, { error: 'Bad request' })
+              send(200, { image: await generate({ photo, style, discipline }, apiKey) })
+            } catch (error) {
+              const e = error as { status?: number; message?: string }
+              send(e.status ?? 500, { error: e.message ?? 'Something went wrong.' })
+            }
             return
           }
 

@@ -4,23 +4,27 @@ import { loadPhoto, type Photo } from '../wrap/posters'
 import { MAKING_LINES, PACK, createPack, type ProShot } from '../wrap/proPhotos'
 
 /*
- * The AI photo pack offer, as a bottom sheet: one button to buy and start (it asks for a photo only
- * if there isn't one yet), a short wait, then tap the shot you like and it goes behind the cards.
- * A proof of concept: nothing is charged, and the "AI" is the athlete's photo graded six ways.
+ * The AI photo pack offer, as a bottom sheet: one button to start (it asks for a photo only if
+ * there isn't one yet), about half a minute while the four shots arrive one by one, then tap the
+ * one you like and it goes behind the cards. The shots are real (GPT image via /api/pro-photo);
+ * payment isn't wired up yet, so nothing is charged.
  */
 
-const props = defineProps<{ photo: Photo | null }>()
+const props = defineProps<{ photo: Photo | null; discipline: string }>()
 const emit = defineEmits<{ close: []; use: [photo: Photo] }>()
 
 type Step = 'offer' | 'making' | 'done'
 const step = ref<Step>('offer')
 const progress = ref(0)
 const line = ref(MAKING_LINES[0]!)
+/** By style id, as they arrive */
+const arrived = ref<Record<string, ProShot>>({})
 const shots = ref<ProShot[]>([])
 const picked = ref(0)
 const error = ref('')
 const input = ref<HTMLInputElement>()
 let timer = 0
+let closed = false
 
 function start() {
   error.value = ''
@@ -40,23 +44,36 @@ async function onFile(event: Event) {
   }
 }
 
-/** The wait: a progress bar that fills in about five seconds, whatever the phone */
+/** The wait: the bar creeps towards the usual half minute, and each shot shows up as it's ready */
 async function make(photo: Photo) {
   step.value = 'making'
   progress.value = 0
+  arrived.value = {}
   const started = performance.now()
-  const duration = 5200
+  const expected = 32000
   timer = window.setInterval(() => {
-    const u = Math.min(1, (performance.now() - started) / duration)
-    progress.value = u
-    line.value = MAKING_LINES[Math.min(MAKING_LINES.length - 1, Math.floor(u * MAKING_LINES.length))]!
-  }, 80)
-  const [pack] = await Promise.all([createPack(photo), new Promise((resolve) => setTimeout(resolve, duration))])
-  clearInterval(timer)
-  progress.value = 1
-  shots.value = pack
-  picked.value = 0
-  step.value = 'done'
+    const u = (performance.now() - started) / expected
+    // Eases towards the end rather than sitting at 100% if the AI is slow today
+    progress.value = Math.max(progress.value, 1 - Math.exp(-2.2 * u))
+    line.value = MAKING_LINES[Math.floor((performance.now() - started) / 5000) % MAKING_LINES.length]!
+  }, 100)
+  try {
+    const pack = await createPack(photo, props.discipline, (shot) => {
+      arrived.value = { ...arrived.value, [shot.id]: shot }
+    })
+    if (closed) return
+    // In the pack's own order, not the order they finished in
+    shots.value = PACK.styles.map((style) => pack.find((shot) => shot.id === style.id)).filter((shot): shot is ProShot => Boolean(shot))
+    picked.value = 0
+    step.value = 'done'
+  } catch (failure) {
+    if (closed) return
+    error.value = (failure as Error).message
+    step.value = 'offer'
+  } finally {
+    clearInterval(timer)
+    progress.value = 1
+  }
 }
 
 function use() {
@@ -65,8 +82,8 @@ function use() {
 }
 
 onBeforeUnmount(() => {
+  closed = true
   clearInterval(timer)
-  for (const shot of shots.value) if (shot.url.startsWith('blob:')) URL.revokeObjectURL(shot.url)
 })
 </script>
 
@@ -79,16 +96,16 @@ onBeforeUnmount(() => {
       <template v-if="step === 'offer'">
         <p class="eyebrow">New · AI photo pack</p>
         <h2 class="title">Look like <em>a pro.</em></h2>
-        <p class="lede">One photo of you in. {{ PACK.count }} floodlit, stadium-grade shots out, made for these cards.</p>
+        <p class="lede">One photo of you in. {{ PACK.styles.length }} floodlit, stadium-grade shots of you out, made for these cards.</p>
         <div class="styles">
-          <figure v-for="style in PACK.styles" :key="style.name" class="style">
+          <figure v-for="style in PACK.styles" :key="style.id" class="style">
             <img :src="style.url" :alt="`${style.name} style example`" />
             <figcaption>{{ style.name }}</figcaption>
           </figure>
         </div>
         <ul class="points">
-          <li>Your face, your kit</li>
-          <li>Ready in about a minute</li>
+          <li>Your face, your build</li>
+          <li>Ready in about 30 seconds</li>
           <li>Yours to keep</li>
         </ul>
         <input ref="input" type="file" accept="image/*" class="file" @change="onFile" />
@@ -96,17 +113,22 @@ onBeforeUnmount(() => {
           Create my pack <span class="price">{{ PACK.price }}</span>
         </button>
         <p class="small" :class="{ bad: error }">
-          {{ error || (photo ? 'Uses the photo you added.' : 'You’ll pick one clear photo of you.') }}
-          <span class="demo">Demo · nothing is charged</span>
+          {{ error || (photo ? 'Uses the photo you added. Best with your face clearly visible.' : 'You’ll pick one clear photo of your face.') }}
+          <span class="demo">Beta · nothing is charged</span>
         </p>
+        <p class="fine">Your photo goes to our AI partner (OpenAI, through OpenRouter) to make the pack. We don’t store it.</p>
       </template>
 
       <template v-else-if="step === 'making'">
-        <p class="eyebrow">Making your pack</p>
+        <p class="eyebrow">Making your pack · {{ Object.keys(arrived).length }}/{{ PACK.styles.length }}</p>
         <h2 class="title">{{ line }}</h2>
         <div class="bar" aria-hidden="true"><span :style="{ transform: `scaleX(${progress})` }" /></div>
-        <div class="grid waiting" aria-hidden="true">
-          <span v-for="i in PACK.count" :key="i" :style="{ '--i': i }" />
+        <div class="grid">
+          <div v-for="(style, i) in PACK.styles" :key="style.id" class="tile" :style="{ '--i': i }">
+            <img v-if="arrived[style.id]" :src="arrived[style.id]!.url" :alt="`${style.name} shot`" class="arrive" />
+            <span v-else class="wait" />
+            <span class="label">{{ style.name }}</span>
+          </div>
         </div>
       </template>
 
@@ -116,18 +138,19 @@ onBeforeUnmount(() => {
         <div class="grid">
           <button
             v-for="(shot, i) in shots"
-            :key="shot.name"
+            :key="shot.id"
             type="button"
-            class="shot"
+            class="tile shot"
             :class="{ on: i === picked }"
             :aria-label="`${shot.name}${i === picked ? ', selected' : ''}`"
             @click="picked = i"
           >
             <img :src="shot.url" :alt="`${shot.name} shot`" />
+            <span class="label">{{ shot.name }}</span>
           </button>
         </div>
         <button type="button" class="buy" @click="use">Put it behind my cards</button>
-        <p class="small">All {{ shots.length }} stay on your phone. <span class="demo">Demo preview</span></p>
+        <p class="small">Press and hold a shot to save it.</p>
       </template>
     </section>
   </div>
@@ -333,37 +356,62 @@ onBeforeUnmount(() => {
 
 .grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 8px;
 }
 
-.grid.waiting span {
-  aspect-ratio: 9 / 16;
-  border-radius: 12px;
-  background: linear-gradient(110deg, rgba(255, 255, 255, 0.04) 30%, rgba(125, 255, 30, 0.16) 50%, rgba(255, 255, 255, 0.04) 70%) 0 0 / 300% 100%;
-  animation: shimmer 1.4s calc(var(--i) * 0.12s) linear infinite;
-}
-
-.shot {
+.tile {
+  position: relative;
   padding: 0;
-  aspect-ratio: 9 / 16;
+  aspect-ratio: 3 / 4;
   overflow: hidden;
   border: 2px solid transparent;
-  border-radius: 12px;
+  border-radius: 14px;
   background: #000;
-  animation: pop 0.45s calc(var(--n, 0) * 0.06s) ease-out both;
 }
 
-.shot img {
+.tile img {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  object-position: 50% 30%;
   display: block;
+}
+
+.tile .wait {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, rgba(255, 255, 255, 0.04) 30%, rgba(125, 255, 30, 0.16) 50%, rgba(255, 255, 255, 0.04) 70%) 0 0 / 300% 100%;
+  animation: shimmer 1.4s calc(var(--i) * 0.15s) linear infinite;
+}
+
+.tile .arrive {
+  animation: pop 0.6s ease-out both;
+}
+
+.tile .label {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 18px 8px 7px;
+  font: 700 0.62rem/1 'Archivo', sans-serif;
+  letter-spacing: 0.08em;
+  text-align: left;
+  text-transform: uppercase;
+  color: #fff;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.8));
 }
 
 .shot.on {
   border-color: var(--color-neon);
   box-shadow: 0 0 18px rgba(125, 255, 30, 0.5);
+}
+
+.fine {
+  margin: 0;
+  text-align: center;
+  font-size: 0.62rem;
+  line-height: 1.35;
+  color: rgba(255, 255, 255, 0.4);
 }
 
 @keyframes up {
