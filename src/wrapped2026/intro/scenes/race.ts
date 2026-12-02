@@ -39,6 +39,9 @@ const TRACK_W = LANES * LANE_W
 const CAMERA_LANE = 3
 /** How far past the line the camera brakes to a stop */
 const OVERSHOOT = 18
+/** Hurdling: take off this far before the bar, land this far past it (metres) */
+const TAKEOFF = 2.1
+const LANDING = 1.1
 
 export interface RaceTimeline {
   flood: number
@@ -85,7 +88,7 @@ function raceTimeline(o: RaceOptions): RaceTimeline {
  * Camera progress along the track after the gun: explosive start, top speed, a slow-motion
  * dip across the line at exactly `cross`, then braking to a stop `overshoot` past it.
  */
-function buildRun(gun: number, cross: number, from: number, finish: number, overshoot: number) {
+function buildRun(gun: number, cross: number, from: number, finish: number, overshoot: number, hurdles: number[] = []) {
   const step = 1 / 240
   const tauCross = cross - gun
   const velocity = (tau: number) => {
@@ -94,16 +97,35 @@ function buildRun(gun: number, cross: number, from: number, finish: number, over
     const braking = tau > tauCross ? 1 - easeInOutCubic(progress(tau, tauCross + 0.1, tauCross + 1.35)) : 1
     return accel * slowMotion * braking
   }
+  /**
+   * Over each hurdle the run eases off by half, so the clearance lasts long enough to see (the race
+   * is compressed: at full speed a hurdle would pass in a tenth of a second). The race still crosses
+   * the line at `cross`: the strides between hurdles make up for it.
+   */
+  const ease = (s: number) => {
+    let k = 1
+    for (const h of hurdles) k = Math.min(k, 1 - 0.5 * Math.exp(-(((s - (h - 0.5)) / 1.7) ** 2)))
+    return k
+  }
   const steps = Math.ceil((tauCross + 1.5) / step)
   const distance = new Float64Array(steps + 1)
-  for (let i = 0; i < steps; i++) distance[i + 1] = distance[i]! + velocity((i + 0.5) * step) * step
   const crossIndex = tauCross / step
   const at = (x: number) => {
     const i = Math.min(Math.floor(x), steps - 1)
     return lerp(distance[i]!, distance[i + 1]!, Math.min(1, x - i))
   }
-  const atCross = at(crossIndex)
-  const before = (finish - from) / atCross
+  // Where a hurdle falls depends on the scale, and the scale on the hurdles: a few passes settle it
+  let before = 1
+  let atCross = 1
+  for (let pass = 0; pass < (hurdles.length ? 5 : 1); pass++) {
+    for (let i = 0; i < steps; i++) {
+      const tau = (i + 0.5) * step
+      const slow = pass && tau < tauCross ? ease(from + distance[i]! * before) : 1
+      distance[i + 1] = distance[i]! + velocity(tau) * slow * step
+    }
+    atCross = at(crossIndex)
+    before = (finish - from) / atCross
+  }
   const after = overshoot / (distance[steps]! - atCross)
 
   return {
@@ -168,6 +190,16 @@ export interface RaceHandle {
   stations?(count: number): Station[]
   /** 0..1 through the approach, for the progress bar (otherwise the distance covered) */
   progressAt?(t: number): number
+  /** Hurdle races: how a runner at (s, d) is clearing a hurdle, for the holograms running beside you */
+  hurdleAt?(s: number, d: number): HurdleMotion
+}
+
+/** Clearing a hurdle, each 0..1 (see hurdleMotion in createRace) */
+export interface HurdleMotion {
+  attack: number
+  lift: number
+  over: number
+  land: number
 }
 
 /** A story stop placed by the scene itself */
@@ -304,16 +336,35 @@ export function createRace(o: RaceOptions): DisciplineScene & { race: RaceHandle
     scene.add(hurdleBars, legs, feet)
   }
 
-  const run = buildRun(T.gun, T.cross, setS, finishS, OVERSHOOT)
+  const run = buildRun(T.gun, T.cross, setS, finishS, OVERSHOOT, hurdleRows)
 
-  /** 0..1 bump while clearing a hurdle in the camera's lane */
-  function hurdleClearance(s: number) {
-    let bump = 0
-    for (const h of hurdleRows) {
-      const x = (s - (h - 0.35)) / 1.65
-      if (Math.abs(x) < 1) bump = Math.max(bump, Math.pow(1 - x * x, 1.5))
+  /**
+   * Clearing a hurdle at row positions `rows`, by where you are (s):
+   *   attack  0..1  eyes dropping to the bar over the last strides in, back up after landing
+   *   lift    0..1  off the ground: take off 2.1m before the bar, land 1.1m past it
+   *   over    0..1  the moment over the bar (the lead leg out, the body folded)
+   *   land    0..1  the jolt of touching down, fading over the next stride
+   */
+  function hurdleMotion(s: number, rows = hurdleRows): HurdleMotion {
+    const motion = { attack: 0, lift: 0, over: 0, land: 0 }
+    for (const h of rows) {
+      const u = (s - (h - TAKEOFF)) / (TAKEOFF + LANDING)
+      if (u > 0 && u < 1) {
+        motion.lift = Math.max(motion.lift, 4 * u * (1 - u))
+        motion.over = Math.max(motion.over, Math.sin(Math.PI * u))
+      }
+      const attack = easeInOutCubic(progress(s, h - 7, h - TAKEOFF)) * (1 - easeInOutCubic(progress(s, h + LANDING, h + LANDING + 1.8)))
+      motion.attack = Math.max(motion.attack, attack)
+      const after = s - (h + LANDING)
+      if (after > 0 && after < 2) motion.land = Math.max(motion.land, Math.exp(-after * 4))
     }
-    return bump
+    return motion
+  }
+  /** The same, for a runner at sideways position d (each lane has its own marks round a bend) */
+  function hurdleAt(s: number, d: number): HurdleMotion {
+    if (!hurdleMarks.length) return { attack: 0, lift: 0, over: 0, land: 0 }
+    const lane = Math.max(0, Math.min(LANES - 1, Math.floor(d / LANE_W)))
+    return hurdleMotion(s, hurdleMarks.map((marks) => marks[lane]!))
   }
 
   /** Curvature averaged around s so the lean eases in and out of bends */
@@ -362,6 +413,8 @@ export function createRace(o: RaceOptions): DisciplineScene & { race: RaceHandle
     let roll = 0
     let speed = 0
     let dip = 0
+    let landing = 0
+    let lean = 0
     let d = cameraD
     let turn = 0
 
@@ -389,13 +442,16 @@ export function createRace(o: RaceOptions): DisciplineScene & { race: RaceHandle
     } else {
       s = run.s(t)
       speed = run.speed(t)
-      const clearance = hurdleClearance(s)
+      const hurdle = hurdleMotion(s)
       // The dip: throw the torso at the line, peaking just before the line passes underneath
       dip = Math.exp(-(((t - T.cross + 0.04) / 0.17) ** 2))
       const rise = easeInOutCubic(progress(t, T.cross + 0.25, T.cross + 1.6))
-      y = lerp(1.35, 1.05, easeOutCubic(progress(t, T.gun, T.gun + 0.5))) + clearance * 0.62 - dip * 0.38 + rise * 2.3
-      lookY = lerp(0.6, 1.0, rise) - dip * 13 - clearance * 0.6
-      lookAhead = lerp(bend ? 28 : 55, 40, rise)
+      // Over a hurdle: up off the takeoff, eyes down so the bar passes right underneath, a jolt on landing
+      y = lerp(1.35, 1.05, easeOutCubic(progress(t, T.gun, T.gun + 0.5))) + hurdle.lift * 0.6 - hurdle.land * 0.07 - dip * 0.38 + rise * 2.3
+      lookY = lerp(0.6, 1.0, rise) - dip * 13 - hurdle.attack * 0.35 - hurdle.over * 0.9
+      lookAhead = lerp(lerp(bend ? 28 : 55, 14, hurdle.over), 40, rise)
+      landing = hurdle.land
+      lean = hurdle.over
       turn = easeInOutCubic(progress(t, T.cross + 0.45, T.cross + 1.65))
       yaw = Math.PI * turn
       roll = smoothCurvature(s) * BEND_RADIUS * speed * 0.08
@@ -406,9 +462,11 @@ export function createRace(o: RaceOptions): DisciplineScene & { race: RaceHandle
       y += Math.sin(idle * 0.7) * 0.06 * clamp01(idle)
     }
 
-    // Recoil from the gun plus stride shake while sprinting
+    // Recoil from the gun plus stride shake while sprinting (and the jolt of landing off a hurdle)
     const kick = t > T.gun ? Math.exp(-(t - T.gun) * 7) : 0
-    const shake = speed * 0.05 + kick * 0.12
+    const shake = speed * 0.05 + kick * 0.12 + landing * 0.1
+    // Hurdlers lean into the bar, the trail leg's side dropping a touch
+    roll += lean * 0.05
     d += (Math.sin(t * 37.1) + Math.sin(t * 23.3)) * 0.5 * shake
     y += (Math.sin(t * 41.7) + Math.sin(t * 19.9)) * 0.5 * shake + Math.abs(Math.sin(t * 15)) * speed * 0.06
 
@@ -460,6 +518,7 @@ export function createRace(o: RaceOptions): DisciplineScene & { race: RaceHandle
       timeAtS,
       startS: startS[CAMERA_LANE]!,
       stands,
+      ...(o.hurdles ? { hurdleAt } : {}),
     },
     scene,
     camera,

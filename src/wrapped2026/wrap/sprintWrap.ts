@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import type { DisciplineScene, FrameFx } from '../intro/engine'
 import { easeInOutCubic, fadeWindow, ignite, lerp, progress } from '../intro/math'
-import { createRace, type RaceHandle } from '../intro/scenes/race'
+import { createRace, type HurdleMotion, type RaceHandle } from '../intro/scenes/race'
 import type { DisciplineScene as BaseScene } from '../intro/engine'
 import { LANE_W, NEON } from '../intro/stadium/stadium'
 import { createCrowd } from './crowd'
@@ -282,21 +282,26 @@ function createGhost(color: THREE.Color) {
   return {
     root,
     /** Pose for a given distance run (drives the stride cycle) */
-    pose(s: number, level: number, t: number) {
+    pose(s: number, level: number, t: number, hurdle?: HurdleMotion) {
       uniforms.uLevel.value = level
       uniforms.uTime.value = t
       root.visible = level > 0.001
       const phase = (s / 4.6) * Math.PI * 2
-      hips.position.y = 0.98 + Math.abs(Math.sin(phase)) * 0.06
-      torso.rotation.x = -0.2
+      // Over a hurdle: lifted, folded forward, lead leg straight out, trail leg tucked out to the side
+      const over = hurdle?.over ?? 0
+      hips.position.y = 0.98 + Math.abs(Math.sin(phase)) * 0.06 * (1 - over) + (hurdle?.lift ?? 0) * 0.55
+      torso.rotation.x = -0.2 - over * 0.6
       legs.forEach(({ thigh, shin }, i) => {
         const p = phase + i * Math.PI
-        thigh.rotation.x = 0.85 * Math.sin(p)
-        shin.rotation.x = -(0.25 + 1.2 * (0.5 + 0.5 * Math.sin(p - Math.PI * 0.6)))
+        const lead = i === 0
+        thigh.rotation.x = lerp(0.85 * Math.sin(p), lead ? 1.55 : -0.25, over)
+        thigh.rotation.z = lead ? 0 : lerp(0, 1.15, over)
+        shin.rotation.x = lerp(-(0.25 + 1.2 * (0.5 + 0.5 * Math.sin(p - Math.PI * 0.6))), lead ? -0.05 : -1.7, over)
       })
       arms.forEach(({ upper, fore }, i) => {
-        upper.rotation.x = -0.9 * Math.sin(phase + i * Math.PI)
-        fore.rotation.x = 1.4
+        // The arm opposite the lead leg reaches for it
+        upper.rotation.x = lerp(-0.9 * Math.sin(phase + i * Math.PI), i === 1 ? 1.5 : -0.6, over)
+        fore.rotation.x = lerp(1.4, i === 1 ? 0.2 : 1.2, over)
       })
     },
     dispose() {
@@ -530,7 +535,7 @@ export function createSprintWrap(stats: WrapStats, event: WrapEvent) {
     const p = race.layout.at(ghostS, race.cameraD + GHOST_OFFSET)
     ghost.root.position.set(p.x, 0, p.z)
     ghost.root.rotation.y = Math.atan2(-p.fx, -p.fz)
-    ghost.pose(ghostS, ghostLevel, t)
+    ghost.pose(ghostS, ghostLevel, t, race.hurdleAt?.(ghostS, race.cameraD + GHOST_OFFSET))
 
     for (const plate of plates) {
       plate.uniforms.uTime.value = t
@@ -547,7 +552,7 @@ export function createSprintWrap(stats: WrapStats, event: WrapEvent) {
       const q = race.layout.at(pastS, race.cameraD - GHOST_OFFSET)
       pastGhost.root.position.set(q.x, 0, q.z)
       pastGhost.root.rotation.y = Math.atan2(-q.fx, -q.fz)
-      pastGhost.pose(pastS + 1.3, pastLevel, t)
+      pastGhost.pose(pastS + 1.3, pastLevel, t, race.hurdleAt?.(pastS, race.cameraD - GHOST_OFFSET))
     } else {
       pastGhost.pose(0, 0, t)
     }
