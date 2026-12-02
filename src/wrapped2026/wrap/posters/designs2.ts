@@ -35,7 +35,7 @@ export function receipt(ctx: CanvasRenderingContext2D, d: PosterData, photo: Pho
     [0.4, 0],
     [1, 0.5],
   ])
-  brand(ctx, 70, SAFE_TOP + 50, 26)
+  brand(ctx, 70, SAFE_TOP + 50, 39)
 
   const rw = 640
   const top = 780
@@ -70,7 +70,7 @@ export function receipt(ctx: CanvasRenderingContext2D, d: PosterData, photo: Pho
   const right = rx + rw - 40
   const ink = '#151515'
   let y = top + 70
-  drawLogo(ctx, rx + rw / 2, y, 24, { align: 'center', accent: ink, ink })
+  drawLogo(ctx, rx + rw / 2, y, 36, { align: 'center' })
   y += 58
   ctx.fillStyle = ink
   ctx.textAlign = 'center'
@@ -128,7 +128,7 @@ export function resultsBoard(ctx: CanvasRenderingContext2D, d: PosterData, photo
     [0.8, 0.2],
     [1, 1],
   ], '0,0,0', 0, 980)
-  brand(ctx, 70, SAFE_TOP + 50, 26)
+  brand(ctx, 70, SAFE_TOP + 50, 39)
 
   // Board housing
   const bx = 50
@@ -247,7 +247,7 @@ export function polaroid(ctx: CanvasRenderingContext2D, d: PosterData, photo: Ph
   frame(W / 2 - 10, 900, -0.045, photo, caption, sub || d.event)
 
   // Logo on the table, under the photos
-  drawLogo(ctx, W / 2, SAFE_BOTTOM - 40, 26, { align: 'center' })
+  drawLogo(ctx, W / 2, SAFE_BOTTOM - 40, 39, { align: 'center' })
   ctx.fillStyle = 'rgba(255,255,255,0.7)'
   ctx.textAlign = 'center'
   font(ctx, 24, { weight: 700, spacing: 6 })
@@ -306,7 +306,7 @@ export function swiss(ctx: CanvasRenderingContext2D, d: PosterData, photo: Photo
   fit(ctx, upper(d.name), 64, 640, { weight: 800, stretch: 'semi-condensed', spacing: 2 })
   ctx.fillText(upper(d.name), 0, 0)
   ctx.restore()
-  drawLogo(ctx, 90, SAFE_TOP + 40, 24, { accent: red, ink: paper })
+  drawLogo(ctx, 90, SAFE_TOP + 40, 36)
   ctx.fillStyle = paper
   ctx.textAlign = 'right'
   font(ctx, 26, { weight: 600 })
@@ -321,7 +321,7 @@ export function cautionTape(ctx: CanvasRenderingContext2D, d: PosterData, photo:
     [0.3, 0],
     [1, 0.45],
   ])
-  brand(ctx, 70, SAFE_TOP + 50, 26)
+  brand(ctx, 70, SAFE_TOP + 50, 39)
 
   const tape = (y: number, angle: number, fill: string, ink: string, text: string) => {
     ctx.save()

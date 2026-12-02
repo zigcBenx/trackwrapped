@@ -508,7 +508,8 @@ export function createSprintWrap(stats: WrapStats, event: WrapEvent) {
     })
 
     // Runs race the ghost to the line; on a runway it peels away at the board or the arc
-    const ghostGone = field ? progress(t, T.cross - 0.25, T.cross - 0.05) : progress(t, T.title - 0.4, T.title + 0.4)
+    const runEnd = T.runEnd ?? T.cross
+    const ghostGone = field ? progress(t, runEnd - 0.25, runEnd - 0.05) : progress(t, T.title - 0.4, T.title + 0.4)
     const ghostLevel = ignite(t, nemesisAt - 0.14, 31, 0.12) * (1 - ghostGone)
     const ghostS = race.sAt(t + leadAt(t))
     const p = race.layout.at(ghostS, race.cameraD + GHOST_OFFSET)

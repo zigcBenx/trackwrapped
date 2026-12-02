@@ -1,5 +1,5 @@
 import { SEASON } from '../../config/season'
-import { drawLogo } from '../../brand/logo'
+import { drawLogo, logoReady } from '../../brand/logo'
 import { FONT, NEON_CSS } from '../draw'
 import { funFacts } from '../funFacts'
 import type { WrapStats } from '../stats'
@@ -392,7 +392,7 @@ export const upper = (text: string) => text.toLocaleUpperCase()
 
 /** The poster faces beyond Archivo; canvas only uses a web font once it's loaded */
 export async function ensurePosterFonts() {
-  const specs = ['400 40px "DM Serif Display"', 'italic 400 40px "DM Serif Display"', '400 40px "Space Mono"', '700 40px "Space Mono"', '400 40px "Permanent Marker"']
+  const specs = ['400 40px "DM Serif Display"', 'italic 400 40px "DM Serif Display"', '400 40px "Space Mono"', '700 40px "Space Mono"', '400 40px "Permanent Marker"', '700 40px "Instrument Sans"']
   await document.fonts.ready
-  await Promise.all(specs.map((spec) => document.fonts.load(spec).catch(() => [])))
+  await Promise.all([logoReady, ...specs.map((spec) => document.fonts.load(spec).catch(() => []))])
 }

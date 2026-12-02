@@ -3,6 +3,7 @@ import { nemesisTrend, plural, reactionTier, type WrapStats } from './stats'
 import { SEASON } from '../config/season'
 import { drawTourShirt } from './tourShirt'
 import { drawLogo } from '../brand/logo'
+import { fieldRulesFor } from './events'
 
 /*
  * Instagram-story cards (1080x1920). Everything important sits between y=260 and y=1580:
@@ -49,7 +50,7 @@ function backdrop(ctx: CanvasRenderingContext2D, background: HTMLCanvasElement |
 }
 
 function frame(ctx: CanvasRenderingContext2D, stats: WrapStats) {
-  drawLogo(ctx, W / 2, 316, 34, { align: 'center' })
+  drawLogo(ctx, W / 2, 316, 51, { align: 'center' })
   ctx.textAlign = 'center'
   setFont(ctx, 700, 22, 10)
   ctx.fillStyle = 'rgba(255,255,255,0.6)'
@@ -88,7 +89,8 @@ function statRow(ctx: CanvasRenderingContext2D, items: Array<[string, string]>, 
 
 export function renderCard(kind: CardKind, { stats, reaction, background, photo, skill }: CardInput) {
   const field = stats.kind === 'jump' || stats.kind === 'throw'
-  const verb = stats.kind === 'jump' ? 'JUMPED' : 'THROWN'
+  const rules = fieldRulesFor(stats.discipline, stats.kind ?? 'run')
+  const verb = rules.verb
   const canvas = document.createElement('canvas')
   canvas.width = W
   canvas.height = H
@@ -123,7 +125,7 @@ export function renderCard(kind: CardKind, { stats, reaction, background, photo,
     ctx.fillText(`METRES ${verb}`, W / 2, 1010)
     setFont(ctx, 500, 46, 0, false)
     ctx.fillStyle = 'rgba(255,255,255,0.9)'
-    ctx.fillText('Every mark of the year, end to end.', W / 2, 1130)
+    ctx.fillText(rules.verb === 'CLEARED' ? 'Every bar of the year, stacked up.' : 'Every mark of the year, end to end.', W / 2, 1130)
     ctx.fillText(`${plural(stats.races, 'competition')} to show for it.`, W / 2, 1192)
     setFont(ctx, 800, 40, 6)
     ctx.fillStyle = NEON_CSS
@@ -195,10 +197,10 @@ export function renderCard(kind: CardKind, { stats, reaction, background, photo,
   }
 
   if (kind === 'reaction' && field) {
-    eyebrow(ctx, skill?.label ?? (stats.kind === 'jump' ? 'My takeoff' : 'My release'), 600)
+    eyebrow(ctx, skill?.label ?? `My ${rules.word}`, 600)
     glow(ctx, true)
     const value = skill?.value ?? 'ON IT'
-    ctx.fillStyle = value === 'FOUL' || value.startsWith('NO ') ? '#ff3b4f' : NEON_CSS
+    ctx.fillStyle = value === 'FOUL' || value === 'BAR DOWN' || value.startsWith('NO ') ? '#ff3b4f' : NEON_CSS
     fitFont(ctx, value, 900, 240, W - 100, 90, -6)
     ctx.fillText(value, W / 2, 860)
     glow(ctx, false)
@@ -207,7 +209,7 @@ export function renderCard(kind: CardKind, { stats, reaction, background, photo,
     ctx.fillText((skill?.tier ?? '').toUpperCase(), W / 2, 1000)
     setFont(ctx, 600, 50, 0, false)
     ctx.fillStyle = 'rgba(255,255,255,0.9)'
-    ctx.fillText(stats.kind === 'jump' ? 'Can you hit the board?' : 'Can you nail the release?', W / 2, 1180)
+    ctx.fillText(rules.dare, W / 2, 1180)
     setFont(ctx, 800, 50, 2)
     ctx.fillStyle = NEON_CSS
     ctx.fillText('TRY IT ON TRACKWRAPPED', W / 2, 1250)

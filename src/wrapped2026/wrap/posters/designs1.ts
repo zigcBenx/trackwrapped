@@ -39,7 +39,7 @@ export function sticker(ctx: CanvasRenderingContext2D, d: PosterData, photo: Pho
     [0.86, 0.72],
     [1, 0.85],
   ])
-  brand(ctx, 70, SAFE_TOP + 50, 26)
+  brand(ctx, 70, SAFE_TOP + 50, 39)
 
   const x = 76
   ctx.textAlign = 'left'
@@ -94,7 +94,7 @@ export function giantNumber(ctx: CanvasRenderingContext2D, d: PosterData, photo:
   ctx.fillText(d.sb, 0, 0)
   ctx.restore()
 
-  brand(ctx, 70, SAFE_TOP + 50, 26)
+  brand(ctx, 70, SAFE_TOP + 50, 39)
   ctx.textAlign = 'left'
   ctx.fillStyle = NEON
   font(ctx, 30, { weight: 800, stretch: 'expanded', spacing: 8 })
@@ -292,7 +292,7 @@ export function tradingCard(ctx: CanvasRenderingContext2D, d: PosterData, photo:
   ctx.textAlign = 'right'
   ctx.fillStyle = NEON
   ctx.fillText(`◆ ${rarity}`, cx + cw - 50, cy + ch - 46)
-  drawLogo(ctx, W / 2, cy + ch - 54, 16, { align: 'center' })
+  drawLogo(ctx, W / 2, cy + ch - 54, 24, { align: 'center' })
 
   // A sheen across the card
   ctx.save()
@@ -316,7 +316,7 @@ export function bib(ctx: CanvasRenderingContext2D, d: PosterData, photo: Photo) 
     [0.6, 0.15],
     [1, 0.6],
   ])
-  brand(ctx, 70, SAFE_TOP + 50, 26)
+  brand(ctx, 70, SAFE_TOP + 50, 39)
 
   const bw = 880
   const bh = 640
@@ -343,7 +343,7 @@ export function bib(ctx: CanvasRenderingContext2D, d: PosterData, photo: Photo) 
   ctx.fillStyle = '#0b0b0b'
   ctx.fillRect(bx, by + bh - 92, bw, 92)
   ctx.restore()
-  drawLogo(ctx, W / 2, by + 52, 40, { align: 'center', accent: '#000', ink: '#000' })
+  drawLogo(ctx, W / 2, by + 52, 60, { align: 'center' })
 
   // The number is the season best
   ctx.textAlign = 'center'

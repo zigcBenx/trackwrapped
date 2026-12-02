@@ -9,13 +9,18 @@ import type { HurdleSpec } from '../intro/scenes/race'
 
 export type EventKind = 'run' | 'jump' | 'throw'
 
+/** Which scene stages a jump or a throw */
+export type FieldStyle = 'longJump' | 'vault' | 'javelin' | 'discus'
+
 export interface WrapEvent {
   /** Short label, as the API returns it: "100m", "400mH", "Long Jump" */
   key: string
   kind: EventKind
+  /** Jumps and throws: which scene stages it */
+  style?: FieldStyle
   /** The title card: "400MH", "LONG JUMP" */
   title: string
-  /** Metres run (runs), the run-up (field) */
+  /** Metres run (runs), the run-up (field), the walk to the circle (discus) */
   distance: number
   bend?: boolean
   hurdles?: HurdleSpec
@@ -60,17 +65,194 @@ export function eventFor(discipline: string, sex: 'M' | 'W' | null | undefined):
         runTime: 7.6,
       }
     case 'Long Jump':
-      return { key: 'Long Jump', kind: 'jump', title: 'LONG JUMP', distance: 48, runTime: 3.2 }
+      return { key: 'Long Jump', kind: 'jump', style: 'longJump', title: 'LONG JUMP', distance: 48, runTime: 3.2 }
+    case 'Pole Vault':
+      return { key: 'Pole Vault', kind: 'jump', style: 'vault', title: 'POLE VAULT', distance: 44, runTime: 3.3 }
     case 'Javelin Throw':
-      return { key: 'Javelin Throw', kind: 'throw', title: 'JAVELIN', distance: 34, runTime: 3.0 }
+      return { key: 'Javelin Throw', kind: 'throw', style: 'javelin', title: 'JAVELIN', distance: 34, runTime: 3.0 }
+    case 'Discus Throw':
+      // The walk to the circle, the turn to face the back, the wind-up, then a turn and a half
+      return { key: 'Discus Throw', kind: 'throw', style: 'discus', title: 'DISCUS', distance: 26, runTime: 5.0 }
     default:
       return null
   }
 }
 
+/** The field style of a discipline, from its name ("Pole Vault", "Discus Throw") */
+export function fieldStyleOf(discipline: string | null | undefined): FieldStyle | null {
+  const name = (discipline ?? '').toLowerCase()
+  if (name.includes('vault')) return 'vault'
+  if (name.includes('discus')) return 'discus'
+  if (name.includes('javelin') || name.includes('throw') || name.includes('shot') || name.includes('hammer')) return 'javelin'
+  if (name.includes('jump')) return 'longJump'
+  return null
+}
+
+/**
+ * Everything that differs between the field events: the words on screen and how a tap's timing
+ * turns into a mark. Errors are in seconds of scene time from the decisive moment (T.cross).
+ */
+export interface FieldRules {
+  /** The prompt at the moment: "Jump!" */
+  cue: string
+  /** Before the first tap */
+  start: string
+  /** Under it: what the second tap does */
+  note: string
+  /** The two calls before you go */
+  calls: [string, string]
+  /** The share card's name for the moment: "Takeoff" */
+  moment: string
+  /** "takeoff": "Perfect takeoff" */
+  word: string
+  /** No tap at all */
+  none: string
+  /** Too late: a foul (or, in the vault, the bar comes down) */
+  late: string
+  lateTier: string
+  /** Too early */
+  early: string
+  earlyTier: (lost: number) => string
+  /** The skill card's dare */
+  dare: string
+  /** Mark gained for a perfect and a good tap, your rival's edge over your SB, and what an early tap costs */
+  scale: { perfect: number; good: number; edge: number; rate: number; max: number }
+  /** Where a foul still lands, as a fraction of the SB (the vault: the bar you knocked) */
+  foulMark: number
+  /** Marks go up in steps (bars in the vault) */
+  step?: number
+  /** The onboarding's one rule */
+  rule: { title: [string, string]; text: string; warn: string; moment: string }
+  /** Story and card words */
+  better: string
+  best: string
+  people: string
+  verb: string
+  finale: string
+}
+
+const RUNWAY: [string, string] = ['On the runway', 'Ready']
+
+export const FIELD_RULES: Record<FieldStyle, FieldRules> = {
+  longJump: {
+    cue: 'Jump!',
+    start: 'Tap to start your run-up',
+    note: 'Then tap again right on the board',
+    calls: RUNWAY,
+    moment: 'Takeoff',
+    word: 'takeoff',
+    none: 'No jump',
+    late: 'Over the board',
+    lateTier: 'FOUL',
+    early: 'Took off early',
+    earlyTier: (lost) => `${Math.round(lost * 100)} CM EARLY`,
+    dare: 'Can you hit the board?',
+    scale: { perfect: 0.06, good: 0.04, edge: 0.03, rate: 3, max: 0.8 },
+    foulMark: 0.92,
+    rule: {
+      title: ['Tap to', 'run, then jump'],
+      text: 'One tap starts your run-up. The run-up runs itself. Tap again right on the board.',
+      warn: 'Too late and you’re over the board: red flag.',
+      moment: 'take off',
+    },
+    better: 'further',
+    best: 'longest',
+    people: 'jumpers',
+    verb: 'JUMPED',
+    finale: 'Rematch on the runway. *Hit the board.*',
+  },
+  vault: {
+    cue: 'Plant!',
+    start: 'Tap to start your run-up',
+    note: 'Then tap again to plant the pole in the box',
+    calls: RUNWAY,
+    moment: 'Plant',
+    word: 'plant',
+    none: 'No vault',
+    late: 'Planted late',
+    lateTier: 'BAR DOWN',
+    early: 'Planted early',
+    earlyTier: (lost) => `${Math.round(lost * 100)} CM LOWER`,
+    dare: 'Can you plant it?',
+    scale: { perfect: 0.1, good: 0.05, edge: 0.03, rate: 1.6, max: 0.6 },
+    foulMark: 1,
+    step: 0.05,
+    rule: {
+      title: ['Tap to', 'run, then vault'],
+      text: 'One tap starts your run-up. The run-up runs itself. Tap again as the pole hits the box.',
+      warn: 'Too late and the bar comes down.',
+      moment: 'plant',
+    },
+    better: 'higher',
+    best: 'highest',
+    people: 'vaulters',
+    verb: 'CLEARED',
+    finale: 'Rematch at the box. *Plant it.*',
+  },
+  javelin: {
+    cue: 'Throw!',
+    start: 'Tap to start your run-up',
+    note: 'Then tap again to release at the line',
+    calls: RUNWAY,
+    moment: 'Release',
+    word: 'release',
+    none: 'No throw',
+    late: 'Over the line',
+    lateTier: 'FOUL',
+    early: 'Released early',
+    earlyTier: () => 'TOO EARLY',
+    dare: 'Can you nail the release?',
+    scale: { perfect: 0.8, good: 0.5, edge: 0.3, rate: 40, max: 15 },
+    foulMark: 0.88,
+    rule: {
+      title: ['Tap to', 'run, then throw'],
+      text: 'One tap starts your run-up. The run-up runs itself. Tap again to release at the line.',
+      warn: 'Too late and you’re over the line: red flag.',
+      moment: 'let it fly',
+    },
+    better: 'further',
+    best: 'farthest',
+    people: 'throwers',
+    verb: 'THROWN',
+    finale: 'Rematch on the runway. *Nail the release.*',
+  },
+  discus: {
+    cue: 'Throw!',
+    start: 'Tap to step into the circle',
+    note: 'Then tap again as you spin round to face the field',
+    calls: ['In the circle', 'Ready'],
+    moment: 'Release',
+    word: 'release',
+    none: 'No throw',
+    late: 'Out of the sector',
+    lateTier: 'FOUL',
+    early: 'Released early',
+    earlyTier: () => 'TOO EARLY',
+    dare: 'Can you nail the release?',
+    scale: { perfect: 1.2, good: 0.7, edge: 0.4, rate: 30, max: 10 },
+    foulMark: 0.88,
+    rule: {
+      title: ['Tap to', 'spin, then throw'],
+      text: 'One tap and you step into the circle. You spin by yourself. Tap again as you come round to face the field.',
+      warn: 'Too late and it flies out of the sector: red flag.',
+      moment: 'let it fly',
+    },
+    better: 'further',
+    best: 'farthest',
+    people: 'throwers',
+    verb: 'THROWN',
+    finale: 'Rematch in the circle. *Nail the release.*',
+  },
+}
+
+/** The rules for a field discipline by name, falling back on its kind */
+export function fieldRulesFor(discipline: string | null | undefined, kind: EventKind): FieldRules {
+  return FIELD_RULES[fieldStyleOf(discipline) ?? (kind === 'jump' ? 'longJump' : 'javelin')]
+}
+
 /** What the player does at the decisive moment, for prompts and results */
-export const ACTION = {
-  run: { cue: 'Dip!', start: 'Tap when the gun fires', skill: 'dip' },
-  jump: { cue: 'Jump!', start: 'Tap to start your run-up', skill: 'takeoff' },
-  throw: { cue: 'Throw!', start: 'Tap to start your run-up', skill: 'release' },
-} as const
+export function actionFor(event: WrapEvent) {
+  if (event.kind === 'run' || !event.style) return { cue: 'Dip!', start: 'Tap when the gun fires', note: 'Tap anywhere · too early is a false start' }
+  const rules = FIELD_RULES[event.style]
+  return { cue: rules.cue, start: rules.start, note: rules.note }
+}

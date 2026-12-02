@@ -1,3 +1,4 @@
+import { logoReady } from '../brand/logo'
 // Canvas text helpers shared by the holographic gates and the share cards
 
 export const NEON_CSS = '#7dff1a'
@@ -80,6 +81,8 @@ export function cornerBrackets(ctx: CanvasRenderingContext2D, x: number, y: numb
  */
 export async function ensureFonts(timeoutMs = 3000) {
   const specs = [500, 600, 700, 800, 900].map((weight) => `${weight} 100px "Archivo"`)
+  // The logo: its mark and its wordmark's font (not required: the logo falls back to Archivo)
+  await Promise.all([logoReady, document.fonts.load('700 100px "Instrument Sans"').catch(() => [])])
   const deadline = performance.now() + timeoutMs
   while (performance.now() < deadline) {
     await document.fonts.ready

@@ -143,7 +143,7 @@ onMounted(async () => {
 <template>
   <main class="home">
     <header class="hero">
-      <TwLogo :height="26" :tag="String(SEASON)" class="logo" />
+      <TwLogo :height="40" :tag="String(SEASON)" class="logo" />
       <h1>Race your<br /><span>season.</span></h1>
       <p class="lede">Every race of your {{ SEASON }}, replayed in a stadium built from your results. React to the gun, relive the highs and lows, and take on your rival at the line.</p>
     </header>
@@ -198,7 +198,7 @@ onMounted(async () => {
 
       <template v-else-if="season">
         <p class="card-title">Your {{ season.mainLabel }} wrap is <span>coming soon.</span></p>
-        <p class="card-text">Sprints, hurdles, long jump and javelin play today. Your event is next in line, and your season’s already waiting:</p>
+        <p class="card-text">Sprints, hurdles, long jump, pole vault, javelin and discus play today. Your event is next in line, and your season’s already waiting:</p>
         <p class="stats">
           <span v-if="season.best"><strong>{{ season.best }}</strong> SB</span>
           <span><strong>{{ season.competitions }}</strong> meets</span>

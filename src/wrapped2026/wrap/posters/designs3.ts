@@ -93,7 +93,7 @@ export function neon(ctx: CanvasRenderingContext2D, d: PosterData, photo: Photo)
   font(ctx, 64, { family: MARKER, weight: 400 })
   tube(() => ctx.strokeText('season best', W / 2, SAFE_BOTTOM - 48), '#ff3df2', 3.4)
 
-  drawLogo(ctx, W / 2, SAFE_TOP + 70, 26, { align: 'center' })
+  drawLogo(ctx, W / 2, SAFE_TOP + 70, 39, { align: 'center' })
   ctx.fillStyle = 'rgba(255,255,255,0.85)'
   font(ctx, 24, { weight: 700, spacing: 7 })
   ctx.fillText(upper(`${d.name} · ${d.event}`), W / 2, SAFE_TOP + 140)
@@ -165,7 +165,7 @@ export function chrome(ctx: CanvasRenderingContext2D, d: PosterData, photo: Phot
   star(W - 130, base - 40, 34)
   star(W - 230, base - size * 0.95, 22)
   star(120, 1450, 20)
-  drawLogo(ctx, W / 2, SAFE_TOP + 50, 26, { align: 'center', accent: '#dfe7f5', ink: '#fff' })
+  drawLogo(ctx, W / 2, SAFE_TOP + 50, 39, { align: 'center' })
 }
 
 /** 13: 90s photocopy. Halftone, paint stroke, scribbles */
@@ -216,7 +216,7 @@ export function grit(ctx: CanvasRenderingContext2D, d: PosterData, photo: Photo)
   ctx.fillStyle = '#121212'
   font(ctx, 30, { family: MARKER, weight: 400 })
   ctx.fillText(upper(d.name), 90, 1560)
-  drawLogo(ctx, 70, SAFE_TOP + 50, 26, { accent: '#141414', ink: '#141414' })
+  drawLogo(ctx, 70, SAFE_TOP + 50, 39)
   grain(ctx, 0.16)
 }
 
@@ -230,7 +230,7 @@ export function duo(ctx: CanvasRenderingContext2D, d: PosterData, photo: Photo) 
     [0.55, 0.3],
     [1, 0.92],
   ], '7,19,10')
-  brand(ctx, 70, SAFE_TOP + 50, 26)
+  brand(ctx, 70, SAFE_TOP + 50, 39)
 
   const take = d.roasts[0] ?? { label: 'Season best', value: d.sbUnit, quip: 'The number that matters.' }
   ctx.textAlign = 'left'
@@ -287,7 +287,7 @@ export function fightNight(ctx: CanvasRenderingContext2D, d: PosterData, photo: 
   ], '13,13,13', 420, 1150)
 
   ctx.textAlign = 'center'
-  brand(ctx, W / 2, SAFE_TOP + 40, 26, { align: 'center', accent: red, ink: cream })
+  brand(ctx, W / 2, SAFE_TOP + 40, 39, { align: 'center' })
   ctx.fillStyle = cream
   font(ctx, 24, { weight: 700, spacing: 12 })
   ctx.fillText('PRESENTS', W / 2, SAFE_TOP + 100)

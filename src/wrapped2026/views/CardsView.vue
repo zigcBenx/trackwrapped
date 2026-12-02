@@ -130,7 +130,7 @@ onBeforeUnmount(() => {
 <template>
   <main class="cards">
     <header class="head">
-      <TwLogo :height="22" />
+      <TwLogo :height="32" />
       <h1>Pick the <span>best cards.</span></h1>
       <p class="lede">
         Twenty new share-card designs, made from {{ stats && athleteId ? `${stats.athleteName.split(' ')[0]}’s` : 'a demo' }} {{ SEASON }} season.

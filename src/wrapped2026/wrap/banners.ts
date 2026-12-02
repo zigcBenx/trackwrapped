@@ -17,7 +17,7 @@ const FLAG_H = 3.8
 const POLE = 9
 const EVERY = 24
 
-/** The cloth: black, the mark big, the wordmark under it, a neon hem */
+/** The cloth: black, the T⚡W mark big, the wordmark under it, a neon hem */
 export function drawLogoFlag(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
   ctx.save()
   const cloth = ctx.createLinearGradient(x, y, x, y + h)
@@ -27,9 +27,9 @@ export function drawLogoFlag(ctx: CanvasRenderingContext2D, x: number, y: number
   ctx.fillRect(x, y, w, h)
   ctx.fillStyle = NEON_CSS
   ctx.fillRect(x, y + h * 0.9, w, h * 0.1)
-  const markH = h * 0.36
-  drawMark(ctx, x + w / 2 - markH * 0.86, y + h * 0.1, markH)
-  drawLogo(ctx, x + w / 2, y + h * 0.69, h * 0.11, { align: 'center', show: 'word' })
+  const markH = h * 0.46
+  drawMark(ctx, x + w / 2 - (markH * 259) / 200 / 2, y + h * 0.1, markH)
+  drawLogo(ctx, x + w / 2, y + h * 0.72, h * 0.2, { align: 'center', show: 'word', plate: false })
   ctx.restore()
 }
 

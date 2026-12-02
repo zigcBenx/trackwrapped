@@ -58,6 +58,8 @@ export interface StadiumOptions {
   stands: StandSpec[]
   labels?: LabelSpec[]
   pit?: PitSpec
+  /** Where the rubber ends and the grass begins (a runway or a walkway), if it does */
+  trackEnd?: number
   /** s range around the action where dust and speed streaks live */
   action: { from: number; to: number; cameraD: number }
   /** Crowd phone flashes start at `gun` and spike at `burst` */
@@ -139,6 +141,9 @@ function groundFragment(layout: TrackLayout) {
     float onTrack = smoothstep(-0.7, -0.35, d) * smoothstep(TRACK_W + 0.7, TRACK_W + 0.35, d);
     #ifdef PIT
     onTrack *= 1.0 - smoothstep(uPit.x - 0.3, uPit.x, s); // the runway ends at the pit
+    #endif
+    #ifdef TRACK_END
+    onTrack *= 1.0 - smoothstep(TRACK_END - 0.3, TRACK_END, s);
     #endif
     vec3 rubber = vec3(0.07, 0.075, 0.072) * (0.7 + 0.6 * grain);
     vec3 grass = vec3(0.015, 0.035, 0.02) * (0.6 + 0.8 * noise(p.xz * 1.3));
@@ -417,6 +422,7 @@ export function createStadium(scene: THREE.Scene, o: StadiumOptions) {
   }
   const defines: Record<string, string | number> = { LANES: lanes, LINES: lines }
   if (o.pit) defines.PIT = ''
+  if (o.trackEnd !== undefined) defines.TRACK_END = o.trackEnd.toFixed(2)
   const groundMesh = new THREE.Mesh(
     track(new THREE.PlaneGeometry(layout.ground.width, layout.ground.depth)),
     track(

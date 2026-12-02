@@ -1,6 +1,6 @@
 import { ordinal, shortDate, type SeasonResult, type WrapStats } from './stats'
 import { SEASON } from '../config/season'
-import type { EventKind } from './events'
+import { FIELD_RULES, fieldRulesFor, type EventKind } from './events'
 
 /*
  * The season told as the race: each gate is a chapter, in calendar order, so running the 100m
@@ -83,11 +83,15 @@ interface Terms {
   finale: string
   ghostWhere: string
   aheadWord: string
+  /** "further", "higher" */
+  better: string
+  /** Where it goes wrong: "on the runway", "in the circle" */
+  where: string
 }
 
 const metresGap = (value: number) => (value < 1 ? `${Math.max(1, Math.round(value * 100))} cm` : `${value.toFixed(2)} m`)
 
-function termsFor(kind: EventKind): Terms {
+function termsFor(kind: EventKind, discipline?: string): Terms {
   if (kind === 'run') {
     return {
       kind,
@@ -102,9 +106,11 @@ function termsFor(kind: EventKind): Terms {
       finale: "Lane 6. Rematch at the line. *Don't miss the dip.*",
       ghostWhere: 'in lane 3',
       aheadWord: 'ahead',
+      better: 'faster',
+      where: 'out of the blocks',
     }
   }
-  const jump = kind === 'jump'
+  const rules = fieldRulesFor(discipline, kind)
   return {
     kind,
     behind: (mark, reference) => reference - mark,
@@ -112,12 +118,14 @@ function termsFor(kind: EventKind): Terms {
     show: (mark) => (mark && seconds(mark) !== null ? `${mark}m` : (mark ?? '')),
     race: 'competition',
     races: 'competitions',
-    fastest: jump ? 'longest' : 'farthest',
-    people: jump ? 'jumpers' : 'throwers',
-    first: jump ? 'jump' : 'throw',
-    finale: jump ? 'Rematch on the runway. *Hit the board.*' : 'Rematch on the runway. *Nail the release.*',
+    fastest: rules.best,
+    people: rules.people,
+    first: kind === 'jump' ? (rules === FIELD_RULES.vault ? 'vault' : 'jump') : 'throw',
+    finale: rules.finale,
     ghostWhere: 'beside you',
-    aheadWord: 'further',
+    aheadWord: rules.better,
+    better: rules.better,
+    where: rules === FIELD_RULES.discus ? 'in the circle' : rules === FIELD_RULES.vault ? 'at the box' : 'on the runway',
   }
 }
 
@@ -134,7 +142,7 @@ const shortCompetition = (race: SeasonResult) => (race.competition && race.compe
 /** "0.01s" as something you can picture, at the athlete's own speed */
 function marginInSpace(margin: number, metresPerSecond: number) {
   const cm = Math.max(1, Math.round(margin * metresPerSecond * 100))
-  if (terms.kind !== 'run') return cm <= 12 ? 'about the width of your hand.' : cm <= 30 ? 'less than a shoe.' : 'one bad step on the runway.'
+  if (terms.kind !== 'run') return cm <= 12 ? 'about the width of your hand.' : cm <= 30 ? 'less than a shoe.' : `one bad step ${terms.where}.`
   if (cm <= 28) return `*${cm} cm*. Shorter than your spike.`
   if (cm <= 110) return `*${cm} cm*. Less than half a stride.`
   return `*${(cm / 100).toFixed(1)} metres*. About a stride.`
@@ -303,7 +311,7 @@ function bestDay(stats: WrapStats, day: NonNullable<WrapStats['bestDay']>): Chap
   const coda = stats.pastSelf
     ? `See the silver ghost ${terms.ghostWhere}? That's *${stats.pastSelf.year} you*. Still *${terms.gap(stats.pastSelf.gap)}* ${terms.aheadWord}.`
     : stats.personalBests > 0
-      ? `A personal best. *Nobody* has ever seen you ${terms.kind === 'run' ? 'run faster' : terms.kind === 'jump' ? 'jump further' : 'throw further'}.`
+      ? `A personal best. *Nobody* has ever seen you ${terms.kind === 'run' ? 'run faster' : `${terms.first} ${terms.better}`}.`
       : `Your ${terms.fastest} *${day.discipline}* of ${SEASON}.`
   return {
     kind: 'bestday',
@@ -354,7 +362,7 @@ function curveChapter(stats: WrapStats, curve: SeasonCurve): Chapter {
   const worseBy = (a: number, b: number) => terms.behind(a, b)
   const shape =
     curve.best === points.length - 1
-      ? `${terms.kind === 'run' ? 'Faster and faster' : 'Further and further'}. *Peaking right on time.*`
+      ? `${terms.kind === 'run' ? 'Faster and faster' : terms.better === 'higher' ? 'Higher and higher' : 'Further and further'}. *Peaking right on time.*`
       : worseBy(last.value, bestPoint.value) > (terms.kind === 'run' ? 0.08 : 0.3)
         ? `Up to *${bestPoint.mark}* in ${month(bestPoint.date)}, then the tank ran dry.`
         : worseBy(first.value, bestPoint.value) >= (terms.kind === 'run' ? 0.1 : 0.4)
@@ -475,7 +483,7 @@ function pickLow(stats: WrapStats, results: SeasonResult[]) {
 export const chaptersFor = (distance: number) => Math.max(3, Math.min(8, Math.floor((0.76 * distance) / 10.5) + 1))
 
 export function buildStory(stats: WrapStats, maxChapters = 8, kind: EventKind = 'run'): Chapter[] {
-  terms = termsFor(kind)
+  terms = termsFor(kind, stats.discipline)
   const results = stats.results ?? []
   const first = results[0]
   const best = stats.bestDay

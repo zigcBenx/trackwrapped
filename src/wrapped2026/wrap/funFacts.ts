@@ -1,3 +1,4 @@
+import { fieldStyleOf } from './events'
 import { ordinal, type WrapStats } from './stats'
 
 /*
@@ -41,14 +42,19 @@ export function funFacts(stats: WrapStats, count = 3): FunFact[] {
   if (field && stats.totalDistance) {
     const metres = Math.round(stats.totalDistance)
     const jump = stats.kind === 'jump'
-    const quip = jump
+    const vault = fieldStyleOf(stats.discipline) === 'vault'
+    const quip = vault
+      ? metres > 93
+        ? 'Every bar you cleared, stacked up. Taller than the Statue of Liberty.'
+        : 'Every bar you cleared, stacked up. Taller than a 20-storey block.'
+      : jump
       ? metres < 100
         ? 'All your jumps end to end. Still shorter than a 100m.'
         : 'All your jumps end to end. Longer than the 100m.'
       : metres > 400
         ? 'Every throw end to end: more than a lap of the track.'
         : 'Every throw end to end. Nearly a lap of the track.'
-    add(9, { label: jump ? 'Distance jumped' : 'Distance thrown', value: `${metres} m`, quip })
+    add(9, { label: vault ? 'Height cleared' : jump ? 'Distance jumped' : 'Distance thrown', value: `${metres} m`, quip })
   }
   if (!field && track.length >= 3 && total > 0) {
     const value = total >= 1000 ? `${(total / 1000).toFixed(1)} km` : `${Math.round(total)} m`

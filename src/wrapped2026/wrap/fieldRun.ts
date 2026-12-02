@@ -1,23 +1,28 @@
 import * as THREE from 'three'
 import type { DisciplineScene, FrameFx } from '../intro/engine'
-import { clamp01, easeInOutCubic, easeOutCubic, fadeWindow, hash, ignite, lerp, progress } from '../intro/math'
+import { clamp01, easeInOutCubic, easeInQuad, easeOutCubic, fadeWindow, hash, ignite, lerp, progress } from '../intro/math'
 import type { RaceHandle, RaceTimeline } from '../intro/scenes/race'
 import { straightLayout } from '../intro/stadium/layout'
 import { LANE_W, NEON, aimCamera, baseFovFor, createStadium, pointScaleFor, type TowerSpec } from '../intro/stadium/stadium'
 import { NEON_CSS, fitFont } from './draw'
-import type { WrapEvent } from './events'
+import type { FieldStyle, WrapEvent } from './events'
+import { CIRCLE_R, MAT_TOP, createDiscusRig, createPole, createVaultRig } from './fieldProps'
 import type { WrapStats } from './stats'
 
 /*
- * The run-up events, staged like the sprint: a run-up with the season's gates along it, then the
- * decisive moment at the line (T.cross) and what follows from the player's timing.
+ * The field events, staged like the sprint: an approach with the season's gates along it, then the
+ * decisive moment (T.cross) and what follows from the player's timing.
  *
- *   Long jump: the board, a slow-motion flight, sand, and your mark against your rival's line.
- *   Javelin:   the javelin in your hand on the run-up, then a chase camera through the sky over the
- *              sector, and the javelin sticking into the turf at your mark.
+ *   Long jump:  the board, a slow-motion flight, sand, and your mark against your rival's line.
+ *   Pole vault: the pole drops as you run, you plant it in the box, it bends and throws you up,
+ *               you look down on the bar from above, then fall back onto the mat and watch it.
+ *   Javelin:    the javelin in your hand on the run-up, then a chase camera through the sky over the
+ *               sector, and the javelin sticking into the turf at your mark.
+ *   Discus:     the walk into the cage, a turn to face the back, the wind-up, a turn and a half
+ *               (tap as you come round to face the field), then the discus chased through the sky.
  *
  * The scene exposes the same RaceHandle as the race engine, so the wrap's gates, ghosts and crowd
- * work unchanged. setOutcome() decides how far it went, before the moment plays out.
+ * work unchanged. setOutcome() decides how far (or high) it went, before the moment plays out.
  */
 
 export interface FieldOutcome {
@@ -59,26 +64,62 @@ function labelSprite(text: string, color: string, width = 3.2) {
   return { sprite, material, texture }
 }
 
+/** Piecewise smooth interpolation through [time, value] keys */
+function keyed(t: number, keys: Array<[number, number]>) {
+  if (t <= keys[0]![0]) return keys[0]![1]
+  for (let i = 1; i < keys.length; i++) {
+    const [t1, v1] = keys[i]!
+    if (t <= t1) {
+      const [t0, v0] = keys[i - 1]!
+      return lerp(v0, v1, easeInOutCubic((t - t0) / (t1 - t0)))
+    }
+  }
+  return keys[keys.length - 1]![1]
+}
+
 export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineScene & {
   race: RaceHandle
   setOutcome(outcome: FieldOutcome): void
-  /** 0..1 while a story gate is being read: the javelin in hand steps back out of the way */
+  /** 0..1 while a story gate is being read: whatever is in your hands steps back out of the way */
   setReading(level: number): void
 } {
-  const jump = event.kind === 'jump'
+  const style: FieldStyle = event.style ?? (event.kind === 'jump' ? 'longJump' : 'javelin')
+  const longJump = style === 'longJump'
+  const vault = style === 'vault'
+  const javelinThrow = style === 'javelin'
+  const discusThrow = style === 'discus'
+  /** Runway events sit in a narrow strip of stadium; throws need the whole infield */
+  const narrow = longJump || vault
   const LINE = START + event.distance
-  const lanes = jump ? 1 : 3
+  const lanes = narrow ? 1 : 3
   const width = lanes * LANE_W
   const centre = width / 2
-  const layout = straightLayout(width, -40, jump ? 140 : 220)
+  const layout = straightLayout(width, -40, narrow ? 140 : 220)
+
+  // Pole vault: you take off a pole's length before the box; the bar stands just beyond it
+  const TAKE = LINE - 3.7
+  const BAR_S = LINE + 0.6
+  // Discus: you stop at the back of the circle and travel across it as you spin
+  const BACK = LINE - 0.85
+  const ACROSS = 1.6
 
   // ---- Timeline: like a race with a profile pause, but the "gun" is the first stride
   const delay = 1.6
   const gun = 6.0 + delay
   const cross = gun + event.runTime
-  const flight = jump ? 1.45 : 2.5
+  const flight = longJump ? 1.45 : vault ? 2.1 : discusThrow ? 2.3 : 2.5
   const land = cross + flight
   const title = land + 1.2
+  // Discus: the walk ends at the back of the circle, you turn to face the back, wind up, then spin
+  const arrive = cross - 2.1
+  const turnEnd = cross - 1.65
+  const spinFrom = cross - 1.15
+  // The tap window opens here (WrapRun slows time): you face the back, and the field comes round once
+  const lastTurn = cross - 0.45
+  // Pole vault: up the pole to the top of the swing, a moment over the bar, then the fall
+  const apex = cross + 0.95
+  const hang = apex + 0.5
+  const release = cross + 0.78
   const T: RaceTimeline & { land: number } = {
     flood: 0.6,
     lanes: 1.9,
@@ -91,30 +132,32 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
     sweep: null,
     profile: 4.3,
     land,
+    runEnd: discusThrow ? arrive : vault ? cross - 0.2 : cross,
   }
 
   // ---- Outcome, set by the player's timing before the moment plays
-  const fallback = Number.parseFloat(stats.seasonBest) || (jump ? 6.5 : 55)
+  const fallback = Number.parseFloat(stats.seasonBest) || (vault ? 4.5 : longJump ? 6.5 : 55)
   let outcome: FieldOutcome = { mark: fallback, foul: false, rival: null }
 
   const scene = new THREE.Scene()
   const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 1800)
   let baseFov = 60
 
-  const towerRows = jump ? [-8, 18, 44, 70] : [-8, 30, 70, 110]
-  const towerD = jump ? 22 : 40
+  const towerRows = narrow ? [-8, 18, 44, 70] : [-8, 30, 70, 110]
+  const towerD = narrow ? 22 : 40
   const towers: TowerSpec[] = towerRows.flatMap((s, i) => [
     { s, d: -towerD, bank: towerRows.length - i },
     { s, d: width + towerD, bank: towerRows.length - i },
   ])
-  towers.push({ s: LINE + (jump ? 35 : 110), d: -12, bank: 0 }, { s: LINE + (jump ? 35 : 110), d: width + 12, bank: 0 })
+  towers.push({ s: LINE + (narrow ? 35 : 110), d: -12, bank: 0 }, { s: LINE + (narrow ? 35 : 110), d: width + 12, bank: 0 })
 
-  const standGap = jump ? 9 : 34
+  const standGap = narrow ? 9 : 34
   const stands = [
-    { from: -50, to: LINE + (jump ? 180 : 160), inner: -standGap, outer: -standGap - 27 },
-    { from: -50, to: LINE + (jump ? 180 : 160), inner: width + standGap, outer: width + standGap + 27 },
+    { from: -50, to: LINE + (narrow ? 180 : 160), inner: -standGap, outer: -standGap - 27 },
+    { from: -50, to: LINE + (narrow ? 180 : 160), inner: width + standGap, outer: width + standGap + 27 },
   ]
-  const markLabels = jump ? [6, 7, 8, 9] : [40, 50, 60, 70, 80, 90]
+  const markLabels = longJump ? [6, 7, 8, 9] : javelinThrow ? [40, 50, 60, 70, 80, 90] : discusThrow ? [30, 40, 50, 60, 70] : []
+  const markUnit = longJump ? 1 : 10
   const PIT_START = LINE + 1
   const PIT_END = LINE + 10
   const PIT_HALF_WIDTH = 1.375
@@ -123,43 +166,47 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
     layout,
     lanes,
     lineFrom: START - 14,
-    lineTo: jump ? PIT_START : LINE,
-    finishS: jump ? undefined : LINE,
+    lineTo: longJump ? PIT_START : vault ? LINE - 1 : discusThrow ? LINE - 3.6 : LINE,
+    finishS: javelinThrow ? LINE : undefined,
     towers,
     stands,
     labels: markLabels.map((metres) => ({
       text: String(metres),
       s: LINE + metres,
-      d: jump ? centre + PIT_HALF_WIDTH + 1.3 : centre,
-      size: jump ? 0.9 : 3.2,
+      d: longJump ? centre + PIT_HALF_WIDTH + 1.3 : centre,
+      size: longJump ? 0.9 : 3.2,
     })),
-    pit: jump ? { board: LINE, start: PIT_START, end: PIT_END, centre, halfWidth: PIT_HALF_WIDTH } : undefined,
-    action: { from: RUN_FROM - 6, to: jump ? PIT_END : LINE + 90, cameraD: centre },
+    pit: longJump ? { board: LINE, start: PIT_START, end: PIT_END, centre, halfWidth: PIT_HALF_WIDTH } : undefined,
+    // The vault's runway runs under the mat; the walk to the discus circle stops at the cage
+    trackEnd: vault ? LINE + 5 : discusThrow ? LINE - 3.3 : undefined,
+    action: { from: RUN_FROM - 6, to: longJump ? PIT_END : vault ? LINE + 8 : LINE + 90, cameraD: centre },
     gun,
     burst: land,
   })
 
   const disposables: Array<{ dispose(): void }> = []
 
-  // ---- Javelin: the sector, distance arcs and the javelin itself
+  // ---- Throws: the sector and its distance arcs. The javelin's fans out from 8m behind the arc,
+  // the discus's from the centre of the circle.
   const sectorMaterial = new THREE.MeshBasicMaterial({ color: NEON.clone(), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })
   disposables.push(sectorMaterial)
-  const origin = layout.at(LINE - 8, centre)
+  const sectorBack = javelinThrow ? 8 : 0
+  const origin = layout.at(LINE - sectorBack, centre)
   const half = (34.92 / 2) * (Math.PI / 180)
-  if (!jump) {
-    // Sector lines fan out from 8m behind the arc, as the rules draw them
+  if (javelinThrow || discusThrow) {
+    const startR = discusThrow ? CIRCLE_R + 0.05 : 0
     for (const side of [-1, 1]) {
-      const length = 110
+      const length = discusThrow ? 85 : 110
       const geometry = new THREE.PlaneGeometry(0.12, length)
       geometry.rotateX(-Math.PI / 2)
-      geometry.translate(0, 0.02, -length / 2)
+      geometry.translate(0, 0.02, -length / 2 - startR)
       disposables.push(geometry)
       const line = new THREE.Mesh(geometry, sectorMaterial)
       line.position.set(origin.x, 0, origin.z)
       line.rotation.y = side * half
       scene.add(line)
     }
-    for (const metres of [8, ...markLabels.map((m) => m + 8)]) {
+    for (const metres of [...(javelinThrow ? [8] : []), ...markLabels.map((m) => m + sectorBack)]) {
       const geometry = new THREE.RingGeometry(metres - 0.06, metres + 0.06, 64, 1, Math.PI / 2 - half, half * 2)
       geometry.rotateX(-Math.PI / 2)
       disposables.push(geometry)
@@ -169,10 +216,11 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
     }
   }
 
+  // ---- The javelin
   const javelin = new THREE.Group()
   const javelinMaterials: THREE.MeshBasicMaterial[] = []
   let reading = 0
-  if (!jump) {
+  if (javelinThrow) {
     const shaft = new THREE.CylinderGeometry(0.016, 0.012, 2.6, 8)
     shaft.rotateX(Math.PI / 2)
     const tip = new THREE.ConeGeometry(0.02, 0.26, 8)
@@ -189,11 +237,38 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
     scene.add(javelin)
   }
 
+  // ---- The discus: circle, cage, discus
+  const discusRig = discusThrow ? createDiscusRig(scene, layout, { s: LINE, centre }) : null
+  if (discusRig) disposables.push(discusRig)
+
+  // A neon trail behind the discus, so you can follow it through the sky
+  const TRAIL = 28
+  const trailGeometry = new THREE.BufferGeometry()
+  trailGeometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(TRAIL * 3), 3))
+  const trailShade = new Float32Array(TRAIL * 3)
+  for (let i = 0; i < TRAIL; i++) trailShade.set(NEON.clone().multiplyScalar((i / (TRAIL - 1)) ** 1.5 * 1.3).toArray(), i * 3)
+  trailGeometry.setAttribute('color', new THREE.BufferAttribute(trailShade, 3))
+  const trailMaterial = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })
+  const trail = new THREE.Line(trailGeometry, trailMaterial)
+  trail.frustumCulled = false
+  trail.visible = false
+  if (discusThrow) scene.add(trail)
+  disposables.push(trailGeometry, trailMaterial)
+
+  // ---- The vault: box, uprights, bar, mat, and the pole
+  const vaultRig = vault ? createVaultRig(scene, layout, { box: LINE, barS: BAR_S, centre }) : null
+  if (vaultRig) disposables.push(vaultRig)
+  // Longer poles for higher bars
+  const poleLength = THREE.MathUtils.clamp(fallback - 0.35, 4.2, 5.3)
+  const pole = vault ? createPole(scene, poleLength) : null
+  if (pole) disposables.push(pole)
+
   // ---- Markers after the landing: your mark and the line to beat
+  const labelWidth = longJump ? [2.2, 2.4] : vault ? [1.7, 2.1] : [4.2, 4.6]
   const yourLabel = { current: labelSprite(' ', NEON_CSS) }
   const rivalLabel = { current: labelSprite(' ', '#ffffff') }
   scene.add(yourLabel.current.sprite, rivalLabel.current.sprite)
-  const rivalLineGeometry = new THREE.PlaneGeometry(jump ? PIT_HALF_WIDTH * 2 + 0.6 : 8, 0.08)
+  const rivalLineGeometry = new THREE.PlaneGeometry(longJump ? PIT_HALF_WIDTH * 2 + 0.6 : 8, 0.08)
   rivalLineGeometry.rotateX(-Math.PI / 2)
   const rivalLineMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 1, 1), transparent: true, opacity: 0, depthWrite: false })
   const rivalLine = new THREE.Mesh(rivalLineGeometry, rivalLineMaterial)
@@ -206,15 +281,15 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
       holder.current.material.dispose()
       holder.current.texture.dispose()
     }
-    const mine = outcome.foul ? 'FOUL' : `${outcome.mark.toFixed(2)} m`
-    yourLabel.current = labelSprite(mine, outcome.foul ? '#ff3b4f' : NEON_CSS, jump ? 2.2 : 4.2)
+    const mine = outcome.foul ? (vault ? 'BAR DOWN' : 'FOUL') : `${outcome.mark.toFixed(2)} m`
+    yourLabel.current = labelSprite(mine, outcome.foul ? '#ff3b4f' : NEON_CSS, labelWidth[0])
     const rival = outcome.rival
-    rivalLabel.current = labelSprite(rival ? `${rival.name.toUpperCase()} ${rival.mark.toFixed(2)}` : ' ', '#ffffff', jump ? 2.4 : 4.6)
+    rivalLabel.current = labelSprite(rival ? `${rival.name.toUpperCase()} ${rival.mark.toFixed(2)}` : ' ', '#ffffff', labelWidth[1])
     scene.add(yourLabel.current.sprite, rivalLabel.current.sprite)
   }
 
-  // ---- Sand spray (long jump)
-  const sandCount = jump ? 600 : 0
+  // ---- Sand spray (long jump), a burst of turf where the discus lands
+  const sandCount = longJump || discusThrow ? 600 : 0
   const sandVelocity = new Float32Array(sandCount * 3)
   const sandSeed = new Float32Array(sandCount)
   for (let i = 0; i < sandCount; i++) {
@@ -227,7 +302,15 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
   sandGeometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(sandCount * 3), 3))
   sandGeometry.setAttribute('aVelocity', new THREE.BufferAttribute(sandVelocity, 3))
   sandGeometry.setAttribute('aSeed', new THREE.BufferAttribute(sandSeed, 1))
-  const sandUniforms = { uTime: { value: 0 }, uLand: { value: land }, uOrigin: { value: new THREE.Vector3() }, uScale: { value: 400 }, uLight: { value: 0 } }
+  const sandUniforms = {
+    uTime: { value: 0 },
+    uLand: { value: land },
+    uOrigin: { value: new THREE.Vector3() },
+    uScale: { value: 400 },
+    uLight: { value: 0 },
+    uColor: { value: discusThrow ? new THREE.Vector3(0.55, 1.0, 0.35) : new THREE.Vector3(0.8, 0.9, 0.62) },
+    uSpread: { value: discusThrow ? 0.45 : 1 },
+  }
   const sandMaterial = new THREE.ShaderMaterial({
     uniforms: sandUniforms,
     vertexShader: /* glsl */ `
@@ -237,10 +320,11 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
       uniform float uLand;
       uniform vec3 uOrigin;
       uniform float uScale;
+      uniform float uSpread;
       varying float vAlpha;
       void main() {
         float age = uTime - uLand - aSeed * 0.08;
-        vec3 p = uOrigin + aVelocity * max(age, 0.0) + vec3(0.0, -2.6, 0.0) * max(age, 0.0) * max(age, 0.0);
+        vec3 p = uOrigin + aVelocity * uSpread * max(age, 0.0) + vec3(0.0, -2.6, 0.0) * max(age, 0.0) * max(age, 0.0);
         p.y = max(p.y, 0.02);
         vAlpha = age > 0.0 ? exp(-age * 1.6) : 0.0;
         vec4 mv = modelViewMatrix * vec4(p, 1.0);
@@ -250,11 +334,12 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
     `,
     fragmentShader: /* glsl */ `
       uniform float uLight;
+      uniform vec3 uColor;
       varying float vAlpha;
       void main() {
         float d = length(gl_PointCoord - 0.5);
         float a = smoothstep(0.5, 0.2, d) * vAlpha;
-        gl_FragColor = vec4(vec3(0.8, 0.9, 0.62) * a * (0.4 + uLight) * 0.9, 1.0);
+        gl_FragColor = vec4(uColor * a * (0.4 + uLight) * 0.9, 1.0);
       }
     `,
     blending: THREE.AdditiveBlending,
@@ -263,25 +348,84 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
   })
   const sand = new THREE.Points(sandGeometry, sandMaterial)
   sand.frustumCulled = false
-  if (jump) scene.add(sand)
+  if (sandCount) scene.add(sand)
   disposables.push(sandGeometry, sandMaterial)
 
-  // ---- The run-up: accelerating to the line, then (jump) the flight or (throw) braking at the arc
-  const span = LINE - RUN_FROM
+  // ---- Where you are along the approach, and after
+  const runEnd = vault ? TAKE : discusThrow ? BACK : LINE
+  const span = runEnd - RUN_FROM
+
+  /** Pole vault after the plant: up to the top of the swing, over the bar, down onto the mat */
+  function vaultPath(t: number) {
+    const top = vaultApexY()
+    if (t <= apex) {
+      const u = progress(t, cross, apex)
+      return { s: lerp(TAKE, BAR_S - 0.2, 1 - (1 - u) * (1 - u)), y: lerp(1.55, top, easeInOutCubic(u)), d: centre }
+    }
+    if (t <= hang) {
+      const u = progress(t, apex, hang)
+      return { s: BAR_S - 0.2 + u * 0.2, y: top + Math.sin(u * Math.PI) * 0.05, d: centre }
+    }
+    const u = progress(t, hang, land)
+    const bounce = t > land ? Math.exp(-(t - land) * 6) * Math.sin((t - land) * 18) * 0.12 : 0
+    return { s: lerp(BAR_S, BAR_S + 1.9, u), y: lerp(top, MAT_TOP + 0.28, easeInQuad(u)) + bounce, d: centre + 0.5 * u }
+  }
+  const vaultApexY = () => outcome.mark + (outcome.foul ? 0.02 : 0.55)
+
   function sAt(t: number) {
     if (t <= gun) return RUN_FROM
+    if (discusThrow) {
+      if (t <= arrive) {
+        // Walking in, slowing to a stop at the back of the circle
+        const u = (t - gun) / (arrive - gun)
+        return RUN_FROM + span * (0.3 * u + 0.7 * u * u * (3 - 2 * u))
+      }
+      if (t <= spinFrom) return BACK
+      if (t <= cross) return BACK + ACROSS * ((t - spinFrom) / (cross - spinFrom)) ** 2
+      return BACK + ACROSS + 0.2 * easeOutCubic(progress(t, cross, cross + 0.5))
+    }
     if (t <= cross) {
       const u = (t - gun) / (cross - gun)
       return RUN_FROM + span * (0.3 * u + 0.7 * u * u)
     }
-    if (jump) {
+    if (longJump) {
       if (t <= land) return LINE + outcome.mark * ((t - cross) / flight)
       return LINE + outcome.mark + 0.3 * easeOutCubic(progress(t, land, land + 0.45))
     }
+    if (vault) return vaultPath(t).s
     // Two braking strides into the arc
     return LINE + OVERSHOOT * 0.25 * easeOutCubic(progress(t, cross, cross + 0.5))
   }
+
+  /** Discus: which way you face. 0 is down the field; it grows as you turn left (counter-clockwise). */
+  const SPIN_FROM = Math.PI - 0.7
+  const SPIN_TO = 4 * Math.PI
+  function spinYaw(t: number) {
+    if (t <= arrive) return 0
+    if (t <= turnEnd) return Math.PI * easeInOutCubic(progress(t, arrive, turnEnd))
+    if (t <= spinFrom) {
+      // The wind-up: a swing out and back, ending wound up
+      const u = progress(t, turnEnd, spinFrom)
+      return Math.PI - 0.7 * easeInOutCubic(u) + 0.35 * Math.sin(u * Math.PI * 2) * (1 - u)
+    }
+    // A turn and a bit, faster and faster, to face the back again as time slows
+    if (t <= lastTurn) return SPIN_FROM + (3 * Math.PI - SPIN_FROM) * Math.pow((t - spinFrom) / (lastTurn - spinFrom), 1.6)
+    // The last half turn in slow motion: the field comes round, and that's the release
+    if (t <= cross) return 3 * Math.PI + Math.PI * ((t - lastTurn) / (cross - lastTurn))
+    return SPIN_TO + 0.5 * easeOutCubic(progress(t, cross, cross + 0.5))
+  }
+  /** 0..1: how fast you're spinning */
+  function spinSpeed(t: number) {
+    if (t < spinFrom || t > cross + 0.3) return 0
+    const u = clamp01((t - spinFrom) / (cross - spinFrom))
+    return t > cross ? 1 - progress(t, cross, cross + 0.3) : Math.pow(u, 0.7)
+  }
+
   function speedAt(t: number) {
+    if (discusThrow) {
+      if (t > gun && t < arrive) return 0.22 * Math.sin(Math.PI * progress(t, gun, arrive))
+      return spinSpeed(t)
+    }
     if (t <= gun || t >= cross) return t > cross && t < cross + 0.4 ? 0.4 : 0
     const u = (t - gun) / (cross - gun)
     return clamp01((0.3 + 1.4 * u) / 1.7)
@@ -297,21 +441,53 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
     return hi
   }
 
-  /** Where the javelin is, a fraction u through its flight */
+  // ---- Throws: where it lands, and where it is along its flight
   const releasePoint = new THREE.Vector3()
-  const throwFrom = () => layout.at(LINE - 0.3, centre)
-  function javelinAt(u: number, target: THREE.Vector3) {
-    const from = throwFrom()
+  /** The discus flies straight down the sector, or (a foul) out to the left of it */
+  const discusAngle = () => (outcome.foul ? 0.42 : -0.03)
+  function landingPoint(target: THREE.Vector3) {
+    if (discusRig) return target.copy(discusRig.around(discusAngle(), outcome.mark))
     const to = layout.at(LINE + outcome.mark, centre)
-    const peak = Math.max(6, outcome.mark * 0.24)
-    target.set(lerp(releasePoint.x || from.x, to.x, u), lerp(releasePoint.y || 1.9, 0.2, u) + 4 * peak * u * (1 - u), lerp(releasePoint.z || from.z, to.z, u))
+    return target.set(to.x, 0, to.z)
+  }
+  const throwFrom = () => layout.at(LINE - 0.3, centre)
+  const landing = new THREE.Vector3()
+  function flightAt(u: number, target: THREE.Vector3) {
+    const from = throwFrom()
+    landingPoint(landing)
+    const peak = discusThrow ? Math.max(4, outcome.mark * 0.17) : Math.max(6, outcome.mark * 0.24)
+    target.set(
+      lerp(releasePoint.x || from.x, landing.x, u),
+      lerp(releasePoint.y || 1.9, discusThrow ? 0.05 : 0.2, u) + 4 * peak * u * (1 - u),
+      lerp(releasePoint.z || from.z, landing.z, u),
+    )
     return target
   }
+  const flightStart = discusThrow ? cross + 0.03 : cross + 0.15
 
   const forward = new THREE.Vector3()
   const tmp = new THREE.Vector3()
+  const tmp2 = new THREE.Vector3()
   const ahead = new THREE.Vector3()
   const lookBack = layout.at(LINE - 30, centre)
+  const euler = new THREE.Euler(0, 0, 0, 'YXZ')
+  const quaternion = new THREE.Quaternion()
+  const settleQuaternion = new THREE.Quaternion()
+  const lookMatrix = new THREE.Matrix4()
+  const barTarget = new THREE.Vector3()
+
+  // Pole vault scratch
+  const boxPoint = (() => {
+    const p = layout.at(LINE - 0.12, centre)
+    return new THREE.Vector3(p.x, 0.03, p.z)
+  })()
+  const poleTip = new THREE.Vector3()
+  const poleTop = new THREE.Vector3()
+  const poleBow = new THREE.Vector3()
+  const hands = new THREE.Vector3()
+  const planted = new THREE.Vector3()
+  const releaseTop = new THREE.Vector3()
+  let releaseSet = false
 
   function update(t: number): FrameFx {
     stadium.setTime(t)
@@ -322,18 +498,24 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
 
     const moment = t > cross ? Math.exp(-(t - cross) * 5) * 2 : 0
     const landed = t > land ? Math.exp(-(t - land) * 2) * 2 : 0
-    if (jump) {
+    if (longJump) {
       stadium.ground.uBoardLevel.value = ignite(t, T.lanes + 0.75, 5) * (1 + moment)
       stadium.ground.uPitLevel.value = ignite(t, T.lanes + 0.9, 6)
       stadium.ground.uMarkFront.value = t < T.lanes + 1.05 ? 0 : Math.min(9, Math.floor((t - T.lanes - 1.05) / 0.07) + 1)
       stadium.ground.uLand.value.set(LINE + outcome.mark, centre, t - land, 0)
-    } else {
-      stadium.ground.uFinishLine.value = ignite(t, T.lanes + 0.75, 42) * (0.8 + moment)
+    } else if (javelinThrow || discusThrow) {
+      if (javelinThrow) stadium.ground.uFinishLine.value = ignite(t, T.lanes + 0.75, 42) * (0.8 + moment)
       sectorMaterial.color.copy(NEON).multiplyScalar(0.55 * ignite(t, T.lanes + 0.95, 9) * (1 + landed * 0.3))
+    }
+    const lit = 0.25 + 0.85 * flood
+    discusRig?.setLight(lit)
+    if (vaultRig) {
+      vaultRig.setHeight(outcome.mark)
+      vaultRig.update(lit, ignite(t, T.lanes + 0.75, 5) * (1 + moment), outcome.foul && t > apex + 0.1 ? t - apex - 0.1 : -1)
     }
     stadium.labels.forEach((level, i) => {
       const metres = markLabels[i]!
-      const reached = Math.floor(outcome.mark / (jump ? 1 : 10)) * (jump ? 1 : 10) === metres && t > land ? landed : 0
+      const reached = Math.floor(outcome.mark / markUnit) * markUnit === metres && t > land ? landed : 0
       level.value = ignite(t, T.lanes + 1.25 + i * 0.08, i + 3, 0.18) * (1 + reached)
     })
     stadium.ground.uPulse.value = progress(t, land + 1, land + 2)
@@ -353,12 +535,17 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
       s = lerp(RUN_FROM - 6, RUN_FROM, easeOutCubic(progress(t, 0, gun)))
       y = lerp(2.6, 1.6, easeInOutCubic(progress(t, T.marks - 0.4, T.marks + 0.6)))
       lookY = y * 0.6
-    } else if (t <= cross) {
-      const penultimate = Math.exp(-(((t - (cross - 0.16)) / 0.07) ** 2))
-      y = 1.55 - penultimate * (jump ? 0.15 : 0.08) + Math.abs(Math.sin((t - gun) * 14)) * speed * 0.05
+    } else if (discusThrow && t <= arrive) {
+      // Walking in: a gentle sway, eyes on the cage
+      y = 1.62 + Math.sin((t - gun) * 9) * 0.025
       lookAhead = 30
-      lookY = jump ? 0.6 : 1.2
-    } else if (jump) {
+      lookY = 1.6
+    } else if (!discusThrow && t <= cross) {
+      const penultimate = Math.exp(-(((t - (cross - 0.16)) / 0.07) ** 2))
+      y = 1.55 - penultimate * (longJump ? 0.15 : 0.08) + Math.abs(Math.sin((t - gun) * 14)) * speed * 0.05
+      lookAhead = 30
+      lookY = longJump ? 0.6 : vault ? 1.5 : 1.2
+    } else if (longJump) {
       if (t < land) {
         const u = (t - cross) / flight
         y = lerp(1.3, 0.5, u) + 4 * 1.1 * u * (1 - u)
@@ -389,94 +576,273 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
         lookAhead,
         lookY,
         yaw,
-        focus: jump && t > land ? { x: lookBack.x, y: 1, z: lookBack.z, weight: progress(t, land + 0.6, land + 1.8) ** 2 } : undefined,
+        focus: longJump && t > land ? { x: lookBack.x, y: 1, z: lookBack.z, weight: progress(t, land + 0.6, land + 1.8) ** 2 } : undefined,
         fov: baseFov + speed * 14,
       })
-    } else {
-      // Throw: brake at the arc, then chase the javelin through the sky, then look down on where it landed
-      const from = layout.at(sAt(t), centre)
-      const u = progress(t, cross + 0.15, land)
-      javelinAt(u, tmp)
-      const end = javelinAt(1, new THREE.Vector3())
-      const chase = easeInOutCubic(progress(t, cross + 0.05, cross + 0.45))
-      const settle = easeInOutCubic(progress(t, land - 0.1, land + 1.0))
-      // Riding just behind and beside the javelin, matching its flight
-      const next = javelinAt(Math.min(1, u + 0.02), new THREE.Vector3())
-      const heading = next.clone().sub(tmp)
-      if (heading.lengthSq() < 1e-6) heading.set(0, 0, -1)
-      heading.normalize()
-      const chasePos = tmp.clone().addScaledVector(heading, -3.2).add(new THREE.Vector3(0.9, 0.7, 0))
-      // Settle back far enough to see the javelin, your mark and the line to beat together
-      const restPos = end.clone().add(new THREE.Vector3(4, 6.5, 15))
-      const standPos = new THREE.Vector3(from.x, 1.55, from.z)
-      camera.position.copy(standPos).lerp(chasePos, chase).lerp(restPos, settle)
-      const idle = Math.max(0, t - T.settled + 0.6)
-      camera.position.x += Math.sin(idle * 0.45) * 0.4 * clamp01(idle)
-      ahead.copy(tmp).lerp(end, settle)
-      camera.up.set(0, 1, 0)
-      camera.lookAt(ahead)
-      camera.fov = baseFov + 8 * (1 - settle)
+    } else if (discusThrow && t < flightStart) {
+      // In the circle: turn to face the back, wind up, then spin, leaning into it
+      const here = layout.at(sAt(t), centre)
+      const spin = spinSpeed(t)
+      camera.position.set(here.x, 1.6 - spin * 0.12, here.z)
+      euler.set(-0.06 - spin * 0.05, spinYaw(t), -spin * 0.1)
+      camera.quaternion.setFromEuler(euler)
+      camera.fov = baseFov + spin * 10
       camera.updateProjectionMatrix()
+    } else if (vault) {
+      vaultCamera(t)
+    } else {
+      throwCamera(t)
     }
     stadium.sky.position.copy(camera.position)
     camera.getWorldDirection(forward)
     stadium.hazeToward(forward.x, forward.z)
     stadium.streaks(t < cross ? speed : speed * 0.4)
 
-    // ---- The javelin: in your hand on the run-up, then in flight, then in the turf
-    if (!jump) {
-      if (t <= cross) {
-        camera.updateMatrixWorld()
-        // Carried over the shoulder, point first, drawn back in the last strides
-        const draw = easeInOutCubic(progress(t, cross - 0.5, cross))
-        // While a gate is read, it drops low and out of the way
-        javelin.position.copy(camera.localToWorld(tmp.set(0.32 + reading * 0.25, -0.08 + draw * 0.06 - reading * 0.45, -0.9 + draw * 0.5)))
-        javelin.quaternion.copy(camera.quaternion)
-        javelin.rotateX(0.32 + draw * 0.12)
-        javelin.rotateY(-0.08)
-        releasePoint.copy(javelin.position)
-        for (const material of javelinMaterials) material.opacity = 1 - reading * 0.8
-      } else {
-        for (const material of javelinMaterials) material.opacity = 1
-        const u = progress(t, cross + 0.15, land)
-        javelinAt(u, javelin.position)
-        const next = javelinAt(Math.min(1, u + 0.01), new THREE.Vector3())
-        if (u < 1) javelin.lookAt(next)
-        javelin.rotateY(Math.PI)
-        if (u >= 1) {
-          // Stuck in the turf, tail up
-          const to = layout.at(LINE + outcome.mark, centre)
-          javelin.position.set(to.x, 0.9, to.z + 0.8)
-          javelin.rotation.set(-0.75, 0, 0)
-        }
-      }
-    }
+    // ---- What's in your hands
+    if (javelinThrow) updateJavelin(t)
+    if (discusRig) updateDiscus(t)
+    if (pole) updatePole(t)
 
     // ---- The marks after landing
     const show = progress(t, land + 0.3, land + 0.8)
-    const where = layout.at(LINE + (outcome.foul && jump ? 0 : outcome.mark), centre)
-    yourLabel.current.sprite.position.set(where.x + (jump ? 0.9 : 2.6), jump ? 1.25 : 2.6, where.z)
-    yourLabel.current.material.opacity = show
-    const rival = outcome.rival
-    if (rival) {
-      const line = layout.at(LINE + rival.mark, centre)
-      rivalLine.position.set(line.x, 0.03, line.z)
-      rivalLineMaterial.opacity = show * 0.9
-      rivalLabel.current.sprite.position.set(line.x - (jump ? 0.9 : 2.8), jump ? 0.85 : 1.4, line.z)
-      rivalLabel.current.material.opacity = show
-    } else {
+    if (vault && vaultRig) {
+      const bar = vaultRig.barPoint
+      yourLabel.current.sprite.position.set(bar.x - 1.05, outcome.mark + 0.4, bar.z)
+      yourLabel.current.material.opacity = show
+      const rival = outcome.rival
+      vaultRig.setGhost(rival ? rival.mark : null, show)
+      if (rival) {
+        rivalLabel.current.sprite.position.set(bar.x + 1.05, rival.mark + (rival.mark > outcome.mark || outcome.foul ? 0.4 : -0.4), bar.z)
+        rivalLabel.current.material.opacity = show
+      } else rivalLabel.current.material.opacity = 0
       rivalLineMaterial.opacity = 0
-      rivalLabel.current.material.opacity = 0
+    } else {
+      const where = longJump ? layout.at(LINE + (outcome.foul ? 0 : outcome.mark), centre) : landingPoint(tmp2)
+      yourLabel.current.sprite.position.set(where.x + (longJump ? 0.9 : 2.6), longJump ? 1.25 : 2.6, where.z)
+      yourLabel.current.material.opacity = show
+      const rival = outcome.rival
+      if (rival) {
+        const line = layout.at(LINE + rival.mark, centre)
+        rivalLine.position.set(line.x, 0.03, line.z)
+        rivalLineMaterial.opacity = show * 0.9
+        rivalLabel.current.sprite.position.set(line.x - (longJump ? 0.9 : 2.8), longJump ? 0.85 : 1.4, line.z)
+        rivalLabel.current.material.opacity = show
+      } else {
+        rivalLineMaterial.opacity = 0
+        rivalLabel.current.material.opacity = 0
+      }
     }
 
     const momentFlash = t > cross ? Math.exp(-(t - cross) * 8) : 0
     const landFlash = t > land ? Math.exp(-(t - land) * 7) : 0
+    const spin = discusThrow ? spinSpeed(t) : 0
     return {
-      flash: momentFlash * 0.18 + landFlash * 0.3,
+      flash: momentFlash * 0.18 + landFlash * (vault ? 0.18 : 0.3),
       zoomBlur: speed * 0.06,
-      aberration: speed * 0.005 + impact * 0.006,
+      aberration: speed * 0.005 + impact * 0.006 + spin * 0.004,
       bloom: 0.6 + momentFlash * 0.6 + landFlash * 0.6,
     }
+  }
+
+  /** Throws: from where you threw, chase it through the sky, then look down on where it landed */
+  function throwCamera(t: number) {
+    const from = layout.at(sAt(t), centre)
+    const u = progress(t, flightStart, land)
+    flightAt(u, tmp)
+    const end = flightAt(1, new THREE.Vector3())
+    const chase = easeInOutCubic(progress(t, cross + 0.05, cross + 0.45))
+    const settle = easeInOutCubic(progress(t, land - 0.1, land + 1.0))
+    // Riding just behind and beside it, matching its flight
+    const next = flightAt(Math.min(1, u + 0.02), new THREE.Vector3())
+    const heading = next.clone().sub(tmp)
+    if (heading.lengthSq() < 1e-6) heading.set(0, 0, -1)
+    heading.normalize()
+    const close = discusThrow ? 2.6 : 3.2
+    const chasePos = tmp.clone().addScaledVector(heading, -close).add(new THREE.Vector3(discusThrow ? 0.7 : 0.9, discusThrow ? 0.6 : 0.7, 0))
+    // Settle back far enough to see it, your mark and the line to beat together
+    const restPos = end.clone().add(new THREE.Vector3(4, 6.5, 15))
+    const standPos = new THREE.Vector3(from.x, discusThrow ? 1.6 : 1.55, from.z)
+    camera.position.copy(standPos).lerp(chasePos, chase).lerp(restPos, settle)
+    const idle = Math.max(0, t - T.settled + 0.6)
+    camera.position.x += Math.sin(idle * 0.45) * 0.4 * clamp01(idle)
+    if (discusThrow) {
+      // Out of the spin you face down the field; the eyes follow the discus from there
+      const far = layout.at(LINE + 40, centre)
+      ahead.set(far.x, 2, far.z).lerp(tmp, chase).lerp(end, settle)
+    } else ahead.copy(tmp).lerp(end, settle)
+    camera.up.set(0, 1, 0)
+    camera.lookAt(ahead)
+    camera.fov = baseFov + 8 * (1 - settle)
+    camera.updateProjectionMatrix()
+  }
+
+  /**
+   * Pole vault after the plant: first person up the pole (looking up as it bends), over the bar
+   * (looking down on it, the mat beyond), then back onto the mat (looking up at the bar), then up
+   * and round to see the bar, your height and your rival's.
+   */
+  function vaultCamera(t: number) {
+    const path = vaultPath(t)
+    const here = layout.at(path.s, path.d)
+    // Up the pole looking up, over the bar looking down on it, onto your back looking up at it
+    const pitch = keyed(t, [
+      [cross, 0.12],
+      [cross + 0.42, 0.8],
+      [apex, -1.0],
+      [hang, -1.15],
+      [land, 2.0],
+    ])
+    const impact = t > land ? Math.exp(-(t - land) * 7) : 0
+    camera.position.set(here.x, path.y, here.z)
+    euler.set(pitch, 0, Math.sin(t * 31) * impact * 0.05)
+    quaternion.setFromEuler(euler)
+    // Then up off the mat and back down the runway, to look at the bar from where you took off
+    // (the logo on the mat reads the right way from there)
+    const settle = easeInOutCubic(progress(t, land + 0.25, land + 1.45))
+    if (settle > 0 && vaultRig) {
+      const bar = vaultRig.barPoint
+      const restSpot = layout.at(LINE - 6.8, centre + 0.9)
+      const restY = outcome.mark * 0.55 + 1.1
+      const idle = Math.max(0, t - T.settled + 0.6)
+      tmp.set(restSpot.x + Math.sin(idle * 0.45) * 0.3 * clamp01(idle), restY, restSpot.z)
+      camera.position.lerp(tmp, settle)
+      barTarget.set(bar.x, outcome.mark * 0.74, bar.z)
+      settleQuaternion.setFromRotationMatrix(lookMatrix.lookAt(tmp, barTarget, camera.up.set(0, 1, 0)))
+      quaternion.slerp(settleQuaternion, settle)
+    }
+    camera.quaternion.copy(quaternion)
+    camera.fov = baseFov + 6 * (1 - settle) * progress(t, cross, cross + 0.3)
+    camera.updateProjectionMatrix()
+  }
+
+  function updateJavelin(t: number) {
+    if (t <= cross) {
+      camera.updateMatrixWorld()
+      // Carried over the shoulder, point first, drawn back in the last strides
+      const draw = easeInOutCubic(progress(t, cross - 0.5, cross))
+      // While a gate is read, it drops low and out of the way
+      javelin.position.copy(camera.localToWorld(tmp.set(0.32 + reading * 0.25, -0.08 + draw * 0.06 - reading * 0.45, -0.9 + draw * 0.5)))
+      javelin.quaternion.copy(camera.quaternion)
+      javelin.rotateX(0.32 + draw * 0.12)
+      javelin.rotateY(-0.08)
+      releasePoint.copy(javelin.position)
+      for (const material of javelinMaterials) material.opacity = 1 - reading * 0.8
+    } else {
+      for (const material of javelinMaterials) material.opacity = 1
+      const u = progress(t, cross + 0.15, land)
+      flightAt(u, javelin.position)
+      const next = flightAt(Math.min(1, u + 0.01), new THREE.Vector3())
+      if (u < 1) javelin.lookAt(next)
+      javelin.rotateY(Math.PI)
+      if (u >= 1) {
+        // Stuck in the turf, tail up
+        const to = layout.at(LINE + outcome.mark, centre)
+        javelin.position.set(to.x, 0.9, to.z + 0.8)
+        javelin.rotation.set(-0.75, 0, 0)
+      }
+    }
+  }
+
+  function updateDiscus(t: number) {
+    if (!discusRig) return
+    const disc = discusRig.discus
+    if (t < flightStart) {
+      camera.updateMatrixWorld()
+      // Low in your right hand on the walk; out at arm's length behind you through the spin,
+      // sweeping round into view at the release
+      const hold = tmp.set(0.3 + reading * 0.2, -0.36 - reading * 0.45, -0.78)
+      const behind = tmp2.set(0.95, -0.12, 0.4)
+      let pose = hold
+      if (t > arrive) {
+        const wind = t < spinFrom ? Math.sin(Math.PI * progress(t, arrive + 0.2, spinFrom)) : 1
+        pose = hold.clone().lerp(behind, wind)
+        const sweep = easeInOutCubic(progress(t, cross - 0.16, cross))
+        pose.lerp(new THREE.Vector3(0.28, 0.02, -0.95), sweep)
+      }
+      disc.position.copy(camera.localToWorld(pose.clone()))
+      disc.quaternion.copy(camera.quaternion)
+      disc.rotateX(1.15)
+      disc.rotateZ(0.35)
+      releasePoint.copy(disc.position)
+      discusRig.setDiscusOpacity(1 - reading * 0.8)
+      return
+    }
+    discusRig.setDiscusOpacity(1)
+    const u = progress(t, flightStart, land)
+    // The trail: the last stretch of the flight, fading out after the landing
+    trail.visible = t < land + 0.6
+    const positions = trailGeometry.attributes.position as THREE.BufferAttribute
+    for (let i = 0; i < TRAIL; i++) {
+      flightAt(Math.max(0, Math.min(1, u) - 0.12 * (1 - i / (TRAIL - 1))), tmp)
+      positions.setXYZ(i, tmp.x, tmp.y, tmp.z)
+    }
+    positions.needsUpdate = true
+    trailMaterial.opacity = 1 - progress(t, land, land + 0.6)
+    if (u < 1) {
+      flightAt(u, disc.position)
+      const next = flightAt(Math.min(1, u + 0.01), tmp)
+      const heading = Math.atan2(-(next.x - disc.position.x), -(next.z - disc.position.z))
+      // Flat and spinning, nose up a little, wobbling as it slows
+      disc.rotation.set(0.32 - u * 0.2, heading, Math.sin(t * 7) * 0.05, 'YXZ')
+    } else {
+      // Skidding on along the turf, then still
+      landingPoint(landing)
+      const skid = easeOutCubic(progress(t, land, land + 0.55))
+      const dir = tmp.copy(landing).sub(releasePoint).setY(0).normalize()
+      disc.position.copy(landing).addScaledVector(dir, skid * 1.6).setY(0.03)
+      disc.rotation.set(0, 0, 0.1 * (1 - skid) + 0.06)
+    }
+  }
+
+  function updatePole(t: number) {
+    if (!pole) return
+    camera.updateMatrixWorld()
+    const fwd = tmp.set(0, 0, -1)
+    if (t <= cross) {
+      // Carried point up, dropping as you run, then reaching for the box in the last strides
+      const drop = easeInQuad(progress(t, gun, cross - 0.3))
+      const angle = lerp(0.62, 0.04, drop) - reading * 0.5
+      const back = new THREE.Vector3(0.34, -0.36 - reading * 0.4, -0.2)
+      const dir = new THREE.Vector3(-0.09, Math.sin(angle), -Math.cos(angle)).normalize()
+      const bottom = camera.localToWorld(back.clone().addScaledVector(dir, -0.25))
+      const tip = camera.localToWorld(back.clone().addScaledVector(dir, poleLength - 0.25))
+      // The plant: the tip goes into the box, the hands up over your head
+      const plant = easeInOutCubic(progress(t, cross - 0.3, cross))
+      hands.copy(camera.position).add(new THREE.Vector3(0.3, 0.45, 0)).addScaledVector(fwd, 0.3)
+      poleTip.copy(tip).lerp(boxPoint, plant)
+      poleTop.copy(bottom).lerp(hands, plant)
+      poleBow.set(0, 1, 0)
+      const length = poleTip.distanceTo(poleTop)
+      const bend = plant * Math.sqrt(Math.max(0, poleLength * poleLength - length * length)) * 0.3
+      pole.set(poleTip, poleTop, bend, poleBow, 1 - reading)
+      releaseSet = false
+      return
+    }
+    poleTip.copy(boxPoint)
+    if (t <= release) {
+      // Hands above your head; the pole bends to keep its length, bowing forward and up
+      hands.copy(camera.position).add(new THREE.Vector3(0.28, 0.4, 0)).addScaledVector(fwd, 0.3)
+      const reach = hands.distanceTo(poleTip)
+      planted.subVectors(hands, poleTip).normalize()
+      if (reach > poleLength) poleTop.copy(poleTip).addScaledVector(planted, poleLength)
+      else poleTop.copy(hands)
+      const bend = Math.sqrt(Math.max(0, poleLength * poleLength - Math.min(reach, poleLength) ** 2)) * 0.42
+      // Perpendicular to the pole, in the vertical plane along the runway, on the side away from you
+      poleBow.set(0, planted.z, -planted.y).normalize()
+      if (poleBow.z > 0) poleBow.negate()
+      pole.set(poleTip, poleTop, bend, poleBow)
+      releaseTop.copy(poleTop)
+      releaseSet = true
+      return
+    }
+    // Let go: it swings back and falls onto the runway behind you
+    if (!releaseSet) releaseTop.copy(poleTip).add(new THREE.Vector3(0, poleLength, 0))
+    const start = Math.atan2(releaseTop.y - poleTip.y, -(releaseTop.z - poleTip.z))
+    const angle = lerp(start, Math.PI, easeInQuad(progress(t, release, release + 1.0)))
+    poleTop.set(poleTip.x, poleTip.y + Math.sin(angle) * poleLength, poleTip.z - Math.cos(angle) * poleLength)
+    poleTop.y = Math.max(0.04, poleTop.y)
+    poleBow.set(0, 1, 0)
+    pole.set(poleTip, poleTop, 0, poleBow)
   }
 
   return {
@@ -484,7 +850,8 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
       layout,
       scene,
       timeline: T,
-      finishS: LINE,
+      // The vault's story gates end well before the box, so the plant gets the whole slow-motion window
+      finishS: vault ? TAKE - 5 : runEnd,
       cameraD: centre,
       sAt,
       timeAtS,
@@ -502,7 +869,7 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
     },
     setOutcome(next: FieldOutcome) {
       outcome = next
-      const spot = layout.at(LINE + next.mark + 1.1, centre)
+      const spot = longJump ? layout.at(LINE + next.mark + 1.1, centre) : landingPoint(tmp)
       sandUniforms.uOrigin.value.set(spot.x, 0.05, spot.z)
       relabel()
     },

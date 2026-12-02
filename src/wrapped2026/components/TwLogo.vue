@@ -1,17 +1,20 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { drawLogo } from '../brand/logo'
-import { ensureFonts, FONT } from '../wrap/draw'
+import { ensureFonts } from '../wrap/draw'
 
 /*
  * The logo on a page: drawn by the same code as on the share cards and flags, at the screen's
- * pixel density. `height` is the mark's height in CSS pixels.
+ * pixel density. `height` is the mark's height in CSS pixels. The page is black, so no plate.
  */
 
 const props = withDefaults(defineProps<{ height?: number; tag?: string }>(), { height: 28, tag: undefined })
 
 const canvas = ref<HTMLCanvasElement>()
-const width = ref(props.height * 9)
+const width = ref(props.height * 6)
+// Room for the mark's glow
+const pad = props.height * 0.25
+const total = props.height + pad * 2
 
 onMounted(async () => {
   await ensureFonts()
@@ -19,37 +22,25 @@ onMounted(async () => {
   if (!el) return
   const dpr = Math.min(window.devicePixelRatio || 1, 3)
   const h = props.height
-  // Room above for the finish line, below for the tag
-  const padTop = h * 0.15
-  const total = h + padTop + (props.tag ? h * 0.55 : h * 0.12)
-  const measure = el.getContext('2d')!
-  measure.font = `expanded 900 ${h * 1.05}px ${FONT}`
-  const w = Math.ceil(drawWidth(measure, h))
+  const probe = document.createElement('canvas').getContext('2d')!
+  const w = Math.ceil(drawLogo(probe, 0, h / 2, h, { tag: props.tag, plate: false }) + pad * 2)
   width.value = w
   el.width = w * dpr
   el.height = Math.ceil(total * dpr)
-  el.style.width = `${w}px`
-  el.style.height = `${total}px`
   const ctx = el.getContext('2d')!
   ctx.scale(dpr, dpr)
-  drawLogo(ctx, h * 0.05, padTop + h / 2, h, { tag: props.tag })
+  drawLogo(ctx, pad, total / 2, h, { tag: props.tag, plate: false })
 })
-
-/** The logo's drawn width, plus the lean of the last letter */
-function drawWidth(ctx: CanvasRenderingContext2D, h: number) {
-  const probe = document.createElement('canvas').getContext('2d')!
-  probe.font = ctx.font
-  return drawLogo(probe, 0, h / 2, h) + h * 0.35
-}
 </script>
 
 <template>
-  <canvas ref="canvas" class="tw-logo" role="img" aria-label="TrackWrapped" :style="{ width: `${width}px`, height: `${props.height * 1.3}px` }" />
+  <canvas ref="canvas" class="tw-logo" role="img" aria-label="TrackWrapped" :style="{ width: `${width}px`, height: `${total}px` }" />
 </template>
 
 <style scoped>
 .tw-logo {
   display: block;
   max-width: 100%;
+  margin-left: calc(v-bind(pad) * -1px);
 }
 </style>

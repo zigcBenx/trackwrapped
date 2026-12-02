@@ -36,7 +36,7 @@ export function progression(ctx: CanvasRenderingContext2D, d: PosterData, photo:
     [0.5, 0.35],
     [1, 0.92],
   ])
-  brand(ctx, 70, SAFE_TOP + 50, 26)
+  brand(ctx, 70, SAFE_TOP + 50, 39)
 
   ctx.textAlign = 'left'
   const x = 70
@@ -130,7 +130,7 @@ export function passport(ctx: CanvasRenderingContext2D, d: PosterData, photo: Ph
     [0.55, 0.25],
     [1, 0.75],
   ])
-  brand(ctx, 70, SAFE_TOP + 50, 26)
+  brand(ctx, 70, SAFE_TOP + 50, 39)
   ctx.textAlign = 'left'
   ctx.fillStyle = '#fff'
   font(ctx, 28, { weight: 800, stretch: 'expanded', spacing: 8 })
@@ -293,7 +293,7 @@ export function tarot(ctx: CanvasRenderingContext2D, d: PosterData, photo: Photo
   ctx.fillStyle = 'rgba(233,207,143,0.85)'
   font(ctx, 30, { family: SERIF, weight: 400, italic: true })
   wrapCentre(ctx, d.archetype.line, W / 2, cy + 1030, cw - 180, 38, 3)
-  drawLogo(ctx, W / 2, SAFE_TOP + 12, 20, { align: 'center', accent: gold, ink: '#fff' })
+  drawLogo(ctx, W / 2, SAFE_TOP + 12, 30, { align: 'center' })
   ctx.fillStyle = 'rgba(233,207,143,0.7)'
   font(ctx, 24, { weight: 700, spacing: 8 })
   ctx.fillText(upper(`${d.name} · SB ${d.sbUnit}`), W / 2, cy + ch + 56)
@@ -405,7 +405,7 @@ export function stadiumClock(ctx: CanvasRenderingContext2D, d: PosterData, photo
     [0.8, 0.3],
     [1, 1],
   ], '0,0,0', 0, 1100)
-  brand(ctx, 70, SAFE_TOP + 50, 26)
+  brand(ctx, 70, SAFE_TOP + 50, 39)
 
   const bx = 60
   const by = 1000
@@ -504,7 +504,7 @@ export function moviePoster(ctx: CanvasRenderingContext2D, d: PosterData, photo:
     ctx.fillText(line, 0, i * 22)
   })
   ctx.restore()
-  drawLogo(ctx, W / 2, SAFE_BOTTOM + 30, 20, { align: 'center' })
+  drawLogo(ctx, W / 2, SAFE_BOTTOM + 30, 30, { align: 'center' })
   grain(ctx, 0.07)
 }
 

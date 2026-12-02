@@ -18,10 +18,12 @@ const props = defineProps<{
   requestCamera: () => Promise<boolean>
   /** Runs start on the gun; jumps and throws when you're ready */
   kind: 'run' | 'jump' | 'throw'
+  /** Jumps and throws: the event's own rule (the vault plants, the discus spins) */
+  rule?: { title: [string, string]; text: string; warn: string; moment: string }
 }>()
 
 /** The only rule, per event */
-const rule = {
+const rule = props.rule ?? {
   run: {
     title: ['Tap when the', 'gun fires'],
     text: 'That’s it. The race runs itself. Tap once more to dip at the finish line.',
@@ -167,7 +169,7 @@ async function chooseCamera(yes: boolean) {
     <section v-else-if="step === 1" key="song" class="step">
       <p class="eyebrow">TrackWrapped {{ SEASON }}</p>
       <h2>Pick your<br /><span>walk-out song</span></h2>
-      <p class="lede">{{ props.kind === 'run' ? 'It drops the moment the gun fires.' : 'It drops with your first stride.' }}</p>
+      <p class="lede">{{ props.kind === 'run' ? 'It drops the moment the gun fires.' : props.rule?.title[1].startsWith('spin') ? 'It drops as you step into the circle.' : 'It drops with your first stride.' }}</p>
 
       <div v-if="!pasting" class="songs">
         <button

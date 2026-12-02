@@ -14,7 +14,7 @@ import { readingMs, storyRuns, type Chapter } from '../wrap/story'
 import { funFacts } from '../wrap/funFacts'
 import SpotifyDock from './SpotifyDock.vue'
 import WrapOnboarding from './WrapOnboarding.vue'
-import { ACTION, type WrapEvent } from '../wrap/events'
+import { actionFor, FIELD_RULES, type WrapEvent } from '../wrap/events'
 
 /*
  * The interactive 100m wrap:
@@ -138,11 +138,13 @@ const cue = (ms: number, fn: () => void) => cueTimers.push(window.setTimeout(fn,
 
 const event = props.event
 const kind = event.kind
-const action = ACTION[kind]
+const action = actionFor(event)
+/** Jumps and throws: the words and the scoring for this event */
+const rules = kind === 'run' ? null : FIELD_RULES[event.style ?? (kind === 'jump' ? 'longJump' : 'javelin')]
 const label = event.title
 const titleSize = `min(${Math.min(24, 86 / (label.length * 0.8)).toFixed(1)}vw, 14vh, 10rem)`
 /** Runs: "On your marks" / "Set". The runway: "On the runway" / "Ready" */
-const callTexts = kind === 'run' ? ['On your marks', 'Set'] : ['On the runway', 'Ready']
+const callTexts = rules ? rules.calls : ['On your marks', 'Set']
 /** The skill card for jumps and throws: how the takeoff or release went */
 let skill: { label: string; value: string; tier: string } | null = null
 let clapTimer = 0
@@ -274,52 +276,52 @@ const reactionReveal = computed(() => {
   return { seconds, raceDay, verdict }
 })
 
-/** Jumps and throws: the takeoff at the board, or the release at the line */
+/** Jumps and throws: the takeoff at the board, the plant in the box, or the release */
 function judgeField(tapTime: number) {
-  if (!wrap) return
-  const jump = kind === 'jump'
+  if (!wrap || !rules) return
   const T = wrap.race.timeline
-  const sb = Number.parseFloat(props.stats.seasonBest) || (jump ? 6.5 : 55)
-  const scale = jump ? { perfect: 0.06, good: 0.04, edge: 0.03, rate: 3, max: 0.8 } : { perfect: 0.8, good: 0.5, edge: 0.3, rate: 40, max: 15 }
+  const sb = Number.parseFloat(props.stats.seasonBest) || (event.style === 'vault' ? 4.5 : kind === 'jump' ? 6.5 : 55)
+  const scale = rules.scale
   const error = Number.isFinite(tapTime) ? tapTime - T.cross : Infinity
-  const word = jump ? 'takeoff' : 'release'
   let grade: string
   let tier: string
   let mark = sb
   let foul = false
   if (!Number.isFinite(error)) {
-    grade = jump ? 'No jump' : 'No throw'
-    tier = 'NO ' + (jump ? 'JUMP' : 'THROW')
+    grade = rules.none
+    tier = rules.none.toUpperCase()
     foul = true
   } else if (error > 0.05) {
-    grade = jump ? 'Over the board' : 'Over the line'
-    tier = 'FOUL'
+    grade = rules.late
+    tier = rules.lateTier
     foul = true
   } else if (error >= -0.05) {
-    grade = `Perfect ${word}`
+    grade = `Perfect ${rules.word}`
     tier = 'PERFECT'
     mark = sb + scale.perfect
   } else if (error >= -0.12) {
-    grade = `Good ${word}`
+    grade = `Good ${rules.word}`
     tier = 'GOOD'
     mark = sb + scale.good
   } else {
     const lost = Math.min(scale.max, (Math.abs(error) - 0.05) * scale.rate)
     mark = sb - lost
-    grade = jump ? `Took off early` : 'Released early'
-    tier = jump ? `${Math.round(lost * 100)} CM EARLY` : 'TOO EARLY'
+    grade = rules.early
+    tier = rules.earlyTier(lost)
   }
+  // Bars go up in steps
+  if (rules.step) mark = Math.round(mark / rules.step) * rules.step
   const nemesis = props.stats.nemesis
   const surname = nemesis?.name.split(' ').slice(-1)[0] ?? ''
   const rival = nemesis ? { name: surname, mark: sb + scale.edge } : { name: 'SB', mark: sb }
   const won = !foul && mark > rival.mark
-  wrap.setOutcome({ mark: foul ? sb * (jump ? 0.92 : 0.88) : mark, foul, rival })
+  wrap.setOutcome({ mark: foul ? sb * rules.foulMark : mark, foul, rival })
   result.value = {
     won,
     title: foul ? 'Red flag' : nemesis ? (won ? 'Rematch won' : `${surname.toUpperCase()} takes it`) : won ? 'New season best' : 'Your SB holds',
     detail: foul ? `${grade} · foul` : `${grade} · ${mark.toFixed(2)} m`,
   }
-  skill = { label: jump ? 'My takeoff' : 'My release', value: tier, tier: grade }
+  skill = { label: `My ${rules.word}`, value: tier, tier: grade }
   return { foul, mark, won }
 }
 
@@ -333,7 +335,7 @@ function judgeDip(tapTime: number | null) {
     if (tapTime !== null) vibrate(outcome?.won ? 60 : 30)
     photo.stop()
     photoCanvas = photo.compose({
-      heading: kind === 'jump' ? 'TAKEOFF' : 'RELEASE',
+      heading: (rules?.moment ?? 'Release').toUpperCase(),
       name: props.stats.athleteName,
       discipline: event.key,
       mark: outcome && !outcome.foul ? outcome.mark.toFixed(2) : props.stats.seasonBest,
@@ -417,7 +419,7 @@ async function startShare() {
   const background = await player.snapshot()
   shareBackground = background
   const input = { stats: props.stats, reaction: reaction.value, background, photo: photoCanvas, skill }
-  const moment = kind === 'jump' ? 'Takeoff' : kind === 'throw' ? 'Release' : 'Photo finish'
+  const moment = rules?.moment ?? 'Photo finish'
   const kinds: Array<[CardKind, string]> = [
     ...(photoCanvas ? ([['photofinish', moment]] as Array<[CardKind, string]>) : []),
     ['seconds', 'Your season'],
@@ -789,6 +791,7 @@ onBeforeUnmount(() => {
     <WrapOnboarding
       v-if="phase === 'enter'"
       :kind="kind"
+      :rule="rules?.rule"
       :request-camera="requestCamera"
       @song="(uri) => spotify?.choose(uri)"
       @start="enterStadium"
@@ -819,13 +822,7 @@ onBeforeUnmount(() => {
       <span class="ring" aria-hidden="true" />
       <p class="gun-prompt-title">{{ action.start }}</p>
       <p class="gun-prompt-note">
-        {{
-          kind === 'run'
-            ? 'Tap anywhere · too early is a false start'
-            : kind === 'jump'
-              ? 'Then tap again right on the board'
-              : 'Then tap again to release at the line'
-        }}
+        {{ action.note }}
       </p>
       <p v-if="challenge" class="challenge">Beat {{ challenge.from }}’s {{ challenge.reaction.toFixed(3) }}s</p>
     </div>

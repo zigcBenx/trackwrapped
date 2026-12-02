@@ -53,6 +53,8 @@ export interface RaceTimeline {
   sweep: { start: number; hold: number; resume: number; end: number } | null
   /** When the race pauses for the athlete profile, if it does */
   profile: number | null
+  /** Field events: when the run-up (or the walk to the circle) is over, if before `cross` */
+  runEnd?: number
 }
 
 /** Lane the start-list sweep stops on: the athlete's own */

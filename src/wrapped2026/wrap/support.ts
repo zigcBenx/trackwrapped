@@ -16,7 +16,9 @@ export const PLAYABLE_DISCIPLINES = [
   '110 Metres Hurdles',
   '400 Metres Hurdles',
   'Long Jump',
+  'Pole Vault',
   'Javelin Throw',
+  'Discus Throw',
 ]
 
 /** "100 Metres" → "100m", "60 Metres Hurdles" → "60mH", "Long Jump" stays */

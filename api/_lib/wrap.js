@@ -40,7 +40,9 @@ const PLAYABLE = [
   '110 Metres Hurdles',
   '400 Metres Hurdles',
   'Long Jump',
+  'Pole Vault',
   'Javelin Throw',
+  'Discus Throw',
 ]
 
 /**
