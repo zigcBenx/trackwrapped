@@ -84,6 +84,8 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
   setOutcome(outcome: FieldOutcome): void
   /** 0..1 while a story gate is being read: whatever is in your hands steps back out of the way */
   setReading(level: number): void
+  /** Take the rival's mark (line, ghost bar, label) out of the picture */
+  hideRival(): void
 } {
   const style: FieldStyle = event.style ?? (event.kind === 'jump' ? 'longJump' : 'javelin')
   const longJump = style === 'longJump'
@@ -222,6 +224,7 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
   const javelin = new THREE.Group()
   const javelinMaterials: THREE.MeshBasicMaterial[] = []
   let reading = 0
+  let rivalShown = true
   if (javelinThrow) {
     const shaft = new THREE.CylinderGeometry(0.016, 0.012, 2.6, 8)
     shaft.rotateX(Math.PI / 2)
@@ -656,15 +659,16 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
 
     // ---- The marks after landing
     const show = progress(t, land + 0.3, land + 0.8)
+    const showRival = rivalShown ? show : 0
     if (vault && vaultRig) {
       const bar = vaultRig.barPoint
       yourLabel.current.sprite.position.set(bar.x - 1.05, outcome.mark + 0.4, bar.z)
       yourLabel.current.material.opacity = show
       const rival = outcome.rival
-      vaultRig.setGhost(rival ? rival.mark : null, show)
+      vaultRig.setGhost(rival ? rival.mark : null, showRival)
       if (rival) {
         rivalLabel.current.sprite.position.set(bar.x + 1.05, rival.mark + (rival.mark > outcome.mark || outcome.foul ? 0.4 : -0.4), bar.z)
-        rivalLabel.current.material.opacity = show
+        rivalLabel.current.material.opacity = showRival
       } else rivalLabel.current.material.opacity = 0
       rivalLineMaterial.opacity = 0
     } else {
@@ -675,9 +679,9 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
       if (rival) {
         const line = layout.at(LINE + rival.mark, centre)
         rivalLine.position.set(line.x, 0.03, line.z)
-        rivalLineMaterial.opacity = show * 0.9
+        rivalLineMaterial.opacity = showRival * 0.9
         rivalLabel.current.sprite.position.set(line.x - (longJump ? 0.9 : 2.8), longJump ? 0.85 : 1.4, line.z)
-        rivalLabel.current.material.opacity = show
+        rivalLabel.current.material.opacity = showRival
       } else {
         rivalLineMaterial.opacity = 0
         rivalLabel.current.material.opacity = 0
@@ -856,8 +860,8 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
       // Carried high, point up, all the way down the runway; lowered over the last strides (as the
       // slow motion starts), then the tip drops into the box and sticks
       const lower = easeInOutCubic(progress(t, cross - 0.42, cross - 0.12))
-      const angle = lerp(0.68, 0.1, lower) - reading * 0.5
-      const back = new THREE.Vector3(0.34, -0.36 - reading * 0.4, -0.2)
+      const angle = lerp(0.68, 0.1, lower)
+      const back = new THREE.Vector3(0.34, -0.36, -0.2)
       const dir = new THREE.Vector3(-0.09, Math.sin(angle), -Math.cos(angle)).normalize()
       const bottom = camera.localToWorld(back.clone().addScaledVector(dir, -0.25))
       const tip = camera.localToWorld(back.clone().addScaledVector(dir, poleLength - 0.25))
@@ -871,7 +875,8 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
       poleBow.set(0, 1, 0)
       const length = poleTip.distanceTo(poleTop)
       const bend = raise * Math.sqrt(Math.max(0, poleLength * poleLength - length * length)) * 0.3
-      pole.set(poleTip, poleTop, bend, poleBow, 1 - reading)
+      // While a card is read it stays where it is (still held high), just dimmed behind the text
+      pole.set(poleTip, poleTop, bend, poleBow, 1 - reading * 0.7)
       releaseSet = false
       return
     }
@@ -924,6 +929,9 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
     update,
     setReading(level: number) {
       reading = level
+    },
+    hideRival() {
+      rivalShown = false
     },
     setOutcome(next: FieldOutcome) {
       outcome = next

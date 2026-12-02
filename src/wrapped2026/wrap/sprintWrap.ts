@@ -351,7 +351,7 @@ export function createSprintWrap(stats: WrapStats, event: WrapEvent) {
   const distance = event.distance
   // A slower run than the intro leaves room for a burst between each gate. Straights open on the
   // start list; laps pause behind the blocks for the profile instead. Jumps and throws have their own run-ups.
-  let intro: BaseScene & { race: RaceHandle; setOutcome?: (outcome: FieldOutcome) => void; setReading?: (level: number) => void }
+  let intro: BaseScene & { race: RaceHandle; setOutcome?: (outcome: FieldOutcome) => void; setReading?: (level: number) => void; hideRival?: () => void }
   if (event.kind === 'run') {
     intro = createRace({
       distance,
@@ -611,6 +611,10 @@ export function createSprintWrap(stats: WrapStats, event: WrapEvent) {
     /** Jumps and throws: how far it went, and whether it counted */
     setOutcome(outcome: FieldOutcome) {
       intro.setOutcome?.(outcome)
+    },
+    /** Jumps and throws: take your rival's mark out of the picture (for the share cards' backdrop) */
+    hideRival() {
+      intro.hideRival?.()
     },
   }
 }

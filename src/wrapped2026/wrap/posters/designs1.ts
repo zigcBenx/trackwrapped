@@ -16,7 +16,6 @@ import {
   grain,
   mono,
   count,
-  rivalryLine,
   roundRect,
   shade,
   upper,
@@ -137,7 +136,6 @@ export function cover(ctx: CanvasRenderingContext2D, d: PosterData, photo: Photo
   ctx.fillText(`The ${d.sb} issue`, x, 815)
 
   const lines: Array<[string, string]> = []
-  if (d.nemesis) lines.push([`VS ${upper(d.nemesis.last)}`, `Inside the rivalry. ${rivalryLine(d.nemesis)}`])
   lines.push([`${d.meets} MEETS`, d.countries > 1 ? `${d.countries} countries, one suitcase` : `${d.cities} ${d.cities === 1 ? 'city' : 'cities'}, zero excuses`])
   const roast = d.roasts.find((r) => r.label && r.quip)
   if (roast) lines.push([upper(`${roast.value} · ${roast.label}`), roast.quip])

@@ -318,7 +318,8 @@ function judgeField(tapTime: number) {
   wrap.setOutcome({ mark: foul ? sb * rules.foulMark : mark, foul, rival })
   result.value = {
     won,
-    title: foul ? 'Red flag' : nemesis ? (won ? 'Rematch won' : `${surname.toUpperCase()} takes it`) : won ? 'New season best' : 'Your SB holds',
+    // Not "they take it": the rivalry gets its own card, the result stays about you
+    title: foul ? 'Red flag' : nemesis ? (won ? 'Rematch won' : 'So close') : won ? 'New season best' : 'Your SB holds',
     detail: foul ? `${grade} · foul` : `${grade} · ${mark.toFixed(2)} m`,
   }
   skill = { label: `My ${rules.word}`, value: tier, tier: grade }
@@ -366,10 +367,10 @@ function judgeDip(tapTime: number | null) {
   wrap.setPhotoFinish(margin)
   photo.snap()
   const won = margin < 0
-  const nemesis = props.stats.nemesis?.name.split(' ')[0]!.toUpperCase()
+  const nemesis = Boolean(props.stats.nemesis)
   result.value = {
     won,
-    title: nemesis ? (won ? 'Rematch won' : `${nemesis} takes it`) : won ? 'You beat your SB' : 'Your SB holds',
+    title: nemesis ? (won ? 'Rematch won' : 'So close') : won ? 'You beat your SB' : 'Your SB holds',
     detail: `${grade} · by ${Math.abs(margin).toFixed(2)}s`,
   }
   if (tapTime !== null) vibrate(won ? 60 : 30)
@@ -416,6 +417,8 @@ const nextFrame = () => new Promise((resolve) => requestAnimationFrame(() => set
 async function startShare() {
   if (!player) return
   phase.value = 'share'
+  // The backdrop for every card: your mark, without your rival's (they get one card of their own)
+  wrap?.hideRival()
   const background = await player.snapshot()
   shareBackground = background
   const input = { stats: props.stats, reaction: reaction.value, background, photo: photoCanvas, skill }

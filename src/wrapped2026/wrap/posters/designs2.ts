@@ -101,7 +101,6 @@ export function receipt(ctx: CanvasRenderingContext2D, d: PosterData, photo: Pho
   row(d.countries > 1 ? 'COUNTRIES' : 'CITIES', String(d.countries > 1 ? d.countries : d.cities))
   row('RIVALS FACED', String(d.opponents))
   if (d.avgWind !== null && !d.field) row('AVG WIND', `${windText(d.avgWind)} m/s`)
-  if (d.nemesis) row(`VS ${upper(d.nemesis.last).slice(0, 14)}`, d.nemesis.you >= d.nemesis.them ? `${d.nemesis.you}-${d.nemesis.them}` : 'TBC')
   ctx.font = `400 24px ${MONO}`
   dash()
   row('SEASON BEST', d.sbUnit, true)

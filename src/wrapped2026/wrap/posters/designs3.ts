@@ -14,7 +14,6 @@ import {
   grain,
   halftone,
   mono,
-  rivalryLine,
   roundRect,
   seeded,
   shade,
@@ -271,7 +270,7 @@ function wrapLeft(ctx: CanvasRenderingContext2D, text: string, x: number, y: num
   if (line) ctx.fillText(line, x, y)
 }
 
-/** 15: a boxing poster, you against your nemesis (or the clock) */
+/** 15: a boxing poster, you against the clock (rivals get their own card, not the posters) */
 export function fightNight(ctx: CanvasRenderingContext2D, d: PosterData, photo: Photo) {
   const red = '#e5262e'
   const cream = '#f3e9d2'
@@ -292,8 +291,7 @@ export function fightNight(ctx: CanvasRenderingContext2D, d: PosterData, photo: 
   font(ctx, 24, { weight: 700, spacing: 12 })
   ctx.fillText('PRESENTS', W / 2, SAFE_TOP + 100)
 
-  const them = d.nemesis ? upper(d.nemesis.last) : 'THE CLOCK'
-  const record = d.nemesis ? rivalryLine(d.nemesis) : d.sbUnit
+  const them = /vault|high jump/i.test(d.event) ? 'THE BAR' : d.field ? 'THE TAPE' : 'THE CLOCK'
   ctx.fillStyle = cream
   fit(ctx, upper(d.last), 230, W - 100, { weight: 900, stretch: 'condensed', spacing: -2 })
   ctx.fillText(upper(d.last), W / 2, 1110)
@@ -309,7 +307,7 @@ export function fightNight(ctx: CanvasRenderingContext2D, d: PosterData, photo: 
 
   ctx.fillStyle = cream
   font(ctx, 34, { weight: 800, stretch: 'expanded', spacing: 6 })
-  const line = d.nemesis ? upper(`The ${d.year} series · ${record}`) : `SEASON BEST ${record}`
+  const line = `SEASON BEST ${d.sbUnit}`
   ctx.fillText(line, W / 2, 1520)
   font(ctx, 24, { weight: 600, spacing: 6 })
   ctx.fillStyle = 'rgba(243,233,210,0.7)'

@@ -56,7 +56,6 @@ export interface PosterData {
   cityNames: string[]
   opponents: number
   beaten: number
-  nemesis: { name: string; last: string; you: number; them: number } | null
   archetype: { title: string; line: string }
   /** Main event marks in date order (for charts) and the season's first → best */
   marks: Array<{ value: number; mark: string; date: string; place: number | null; wind: number | null; city: string | null }>
@@ -71,13 +70,6 @@ export interface PosterData {
 
 /** "1 win", "3 wins" */
 export const count = (n: number, word: string, many = `${word}s`) => `${n} ${n === 1 ? word : many}`
-
-/** The rivalry, told kindly: the score when you lead or it's level, the rematch when you don't */
-export function rivalryLine(n: NonNullable<PosterData['nemesis']>) {
-  if (n.you > n.them) return `You lead ${n.you}–${n.them}`
-  if (n.you === n.them) return `All square at ${n.you}–${n.them}`
-  return `Rematch: ${new Date().getUTCFullYear() + 1}`
-}
 
 /** "10.38" → 10.38, "1:52.31" → 112.31, "7.85" → 7.85; DNF/DQ → null */
 export function markValue(mark: string | null | undefined) {
@@ -119,14 +111,6 @@ export function posterData(stats: WrapStats, reaction: number | null = null): Po
     country: stop.country ?? '',
     meet: stop.competition ?? '',
   }))
-  const nemesis = stats.nemesis
-    ? {
-        name: stats.nemesis.name,
-        last: stats.nemesis.name.trim().split(/\s+/).slice(-1)[0]!,
-        you: stats.nemesis.youBeat,
-        them: stats.nemesis.beatYou,
-      }
-    : null
   return {
     year: SEASON,
     name: stats.athleteName,
@@ -155,7 +139,6 @@ export function posterData(stats: WrapStats, reaction: number | null = null): Po
     cityNames: stats.cities,
     opponents: stats.opponents,
     beaten: stats.beatenAtLeastOnce ?? 0,
-    nemesis,
     archetype: stats.archetype,
     marks,
     progress,

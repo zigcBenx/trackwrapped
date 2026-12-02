@@ -492,7 +492,7 @@ export function moviePoster(ctx: CanvasRenderingContext2D, d: PosterData, photo:
   // The billing block: tall, condensed, very much a movie poster
   const billing = [
     `TRACKWRAPPED PICTURES PRESENTS A ${upper(d.last)} PRODUCTION`,
-    `${upper(d.name)} "SEASON BEST" ${d.nemesis ? `WITH ${upper(d.nemesis.name)} AS THE NEMESIS` : 'WITH THE CLOCK AS ITSELF'}`,
+    `${upper(d.name)} "SEASON BEST" WITH ${/vault|high jump/i.test(d.event) ? 'THE BAR' : d.field ? 'THE TAPE MEASURE' : 'THE CLOCK'} AS ITSELF`,
     `FILMED ON LOCATION IN ${upper(d.cityNames.slice(0, 4).join(', ') || d.country)} · ${d.opponents} RIVALS · ${upper(d.event)} · RATED ${d.wins ? 'W' : 'PB'}`,
   ]
   ctx.fillStyle = 'rgba(255,255,255,0.8)'
