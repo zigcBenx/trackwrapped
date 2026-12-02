@@ -81,7 +81,7 @@ export default defineConfig({
           if (req.url?.startsWith('/api/pro-photo') && req.method === 'POST') {
             let body = ''
             for await (const chunk of req) body += chunk
-            const { STYLE_NAMES, generate, validPhoto } = await import('./api/_lib/proPhoto.js')
+            const { STYLE_NAMES, generate, inspect, validPhoto } = await import('./api/_lib/proPhoto.js')
             const apiKey = loadEnv('development', process.cwd(), '').OPENROUTER_API_KEY
             res.setHeader('Content-Type', 'application/json')
             const send = (status: number, payload: object) => {
@@ -89,10 +89,12 @@ export default defineConfig({
               res.end(JSON.stringify(payload))
             }
             try {
-              const { photo, style, discipline } = JSON.parse(body || '{}')
+              const { photo, face, style, discipline, inspect: inspecting } = JSON.parse(body || '{}')
               if (!apiKey) return send(503, { error: 'Pro photos aren’t switched on yet (OPENROUTER_API_KEY in .env.local).' })
-              if (!STYLE_NAMES.includes(style) || !validPhoto(photo)) return send(400, { error: 'Bad request' })
-              send(200, { image: await generate({ photo, style, discipline }, apiKey) })
+              if (!validPhoto(photo) || (face != null && !validPhoto(face))) return send(400, { error: 'Bad request' })
+              if (inspecting) return send(200, await inspect(photo, apiKey))
+              if (!STYLE_NAMES.includes(style)) return send(400, { error: 'Bad request' })
+              send(200, { image: await generate({ photo, face, style, discipline }, apiKey) })
             } catch (error) {
               const e = error as { status?: number; message?: string }
               send(e.status ?? 500, { error: e.message ?? 'Something went wrong.' })

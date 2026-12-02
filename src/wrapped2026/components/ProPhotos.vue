@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from 'vue'
 import { loadPhoto, type Photo } from '../wrap/posters'
-import { MAKING_LINES, PACK, createPack, type ProShot } from '../wrap/proPhotos'
+import { computed } from 'vue'
+import { MAKING_LINES, PACK, createPack, type Look, type ProShot } from '../wrap/proPhotos'
 
 /*
  * The AI photo pack offer, as a bottom sheet: one button to start (it asks for a photo only if
  * there isn't one yet), about half a minute while the four shots arrive one by one, then tap the
  * one you like and it goes behind the cards. The shots are real (GPT image via /api/pro-photo);
  * payment isn't wired up yet, so nothing is charged.
+ * When the photo doesn't show the face clearly, the shots keep it out of frame, and the sheet says why.
  */
 
 const props = defineProps<{ photo: Photo | null; discipline: string }>()
@@ -22,6 +24,13 @@ const arrived = ref<Record<string, ProShot>>({})
 const shots = ref<ProShot[]>([])
 const picked = ref(0)
 const error = ref('')
+/** Whether the shots keep the face, once the photo's been checked */
+const chosen = ref<Look | null>(null)
+const faceNote = computed(() => {
+  if (!chosen.value || chosen.value.showFace) return ''
+  const why = { small: 'Your face is small in this photo', unclear: 'Your face isn’t clear in this photo', hidden: 'We couldn’t see your face in this photo', clear: '' }[chosen.value.reason]
+  return `${why}, so these shots keep it out of frame instead of guessing it. For shots that show your face, use a close, sharp photo looking at the camera.`
+})
 const input = ref<HTMLInputElement>()
 let timer = 0
 let closed = false
@@ -49,6 +58,7 @@ async function make(photo: Photo) {
   step.value = 'making'
   progress.value = 0
   arrived.value = {}
+  chosen.value = null
   const started = performance.now()
   const expected = 32000
   timer = window.setInterval(() => {
@@ -58,9 +68,16 @@ async function make(photo: Photo) {
     line.value = MAKING_LINES[Math.floor((performance.now() - started) / 5000) % MAKING_LINES.length]!
   }, 100)
   try {
-    const pack = await createPack(photo, props.discipline, (shot) => {
-      arrived.value = { ...arrived.value, [shot.id]: shot }
-    })
+    const pack = await createPack(
+      photo,
+      props.discipline,
+      (shot) => {
+        arrived.value = { ...arrived.value, [shot.id]: shot }
+      },
+      (look) => {
+        chosen.value = look
+      },
+    )
     if (closed) return
     // In the pack's own order, not the order they finished in
     shots.value = PACK.styles.map((style) => pack.find((shot) => shot.id === style.id)).filter((shot): shot is ProShot => Boolean(shot))
@@ -104,7 +121,7 @@ onBeforeUnmount(() => {
           </figure>
         </div>
         <ul class="points">
-          <li>Your face, your build</li>
+          <li>Your face, never a made-up one</li>
           <li>Ready in about 30 seconds</li>
           <li>Yours to keep</li>
         </ul>
@@ -113,7 +130,7 @@ onBeforeUnmount(() => {
           Create my pack <span class="price">{{ PACK.price }}</span>
         </button>
         <p class="small" :class="{ bad: error }">
-          {{ error || (photo ? 'Uses the photo you added. Best with your face clearly visible.' : 'You’ll pick one clear photo of your face.') }}
+          {{ error || (photo ? 'Uses the photo you added. Shows your face only if it’s clear in it; otherwise the shots keep it hidden.' : 'Pick a close, sharp photo of your face. If it isn’t clear, the shots keep it hidden.') }}
           <span class="demo">Beta · nothing is charged</span>
         </p>
         <p class="fine">Your photo goes to our AI partner (OpenAI, through OpenRouter) to make the pack. We don’t store it.</p>
@@ -123,6 +140,7 @@ onBeforeUnmount(() => {
         <p class="eyebrow">Making your pack · {{ Object.keys(arrived).length }}/{{ PACK.styles.length }}</p>
         <h2 class="title">{{ line }}</h2>
         <div class="bar" aria-hidden="true"><span :style="{ transform: `scaleX(${progress})` }" /></div>
+        <p v-if="faceNote" class="note">{{ faceNote }}</p>
         <div class="grid">
           <div v-for="(style, i) in PACK.styles" :key="style.id" class="tile" :style="{ '--i': i }">
             <img v-if="arrived[style.id]" :src="arrived[style.id]!.url" :alt="`${style.name} shot`" class="arrive" />
@@ -149,6 +167,7 @@ onBeforeUnmount(() => {
             <span class="label">{{ shot.name }}</span>
           </button>
         </div>
+        <p v-if="faceNote" class="note">{{ faceNote }}</p>
         <button type="button" class="buy" @click="use">Put it behind my cards</button>
         <p class="small">Press and hold a shot to save it.</p>
       </template>
@@ -157,6 +176,17 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.note {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(125, 255, 30, 0.3);
+  background: rgba(125, 255, 30, 0.07);
+  font-size: 0.82rem;
+  line-height: 1.35;
+  color: rgba(255, 255, 255, 0.85);
+}
+
 .pro {
   position: fixed;
   inset: 0;
