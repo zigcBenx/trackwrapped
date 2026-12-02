@@ -326,6 +326,33 @@ function judgeField(tapTime: number) {
   return { foul, mark, won }
 }
 
+/**
+ * The photo-finish print waits until the slow-motion moment has played (building it takes a beat on
+ * a phone, and a stall right after the tap is the worst-timed one there is)
+ */
+let pendingPhoto: (() => HTMLCanvasElement | null) | null = null
+function printPhoto() {
+  if (!pendingPhoto) return
+  const job = pendingPhoto
+  pendingPhoto = null
+  photoCanvas = job()
+  showPhoto(photoCanvas)
+}
+
+/** The photo-finish print on the result: encoded off the main thread, so the moment doesn't stall */
+function showPhoto(canvas: HTMLCanvasElement | null) {
+  if (!canvas) return
+  canvas.toBlob(
+    (blob) => {
+      if (!blob) return
+      if (photoUrl.value) URL.revokeObjectURL(photoUrl.value)
+      photoUrl.value = URL.createObjectURL(blob)
+    },
+    'image/jpeg',
+    0.9,
+  )
+}
+
 function judgeDip(tapTime: number | null) {
   if (!wrap || dipped) return
   if (kind !== 'run') {
@@ -335,14 +362,15 @@ function judgeDip(tapTime: number | null) {
     photo.snap()
     if (tapTime !== null) vibrate(outcome?.won ? 60 : 30)
     photo.stop()
-    photoCanvas = photo.compose({
-      heading: (rules?.moment ?? 'Release').toUpperCase(),
-      name: props.stats.athleteName,
-      discipline: event.key,
-      mark: outcome && !outcome.foul ? outcome.mark.toFixed(2) : props.stats.seasonBest,
-      verdict: result.value?.title ?? '',
-    })
-    photoUrl.value = photoCanvas?.toDataURL('image/jpeg', 0.9) ?? null
+    const verdict = result.value?.title ?? ''
+    pendingPhoto = () =>
+      photo.compose({
+        heading: (rules?.moment ?? 'Release').toUpperCase(),
+        name: props.stats.athleteName,
+        discipline: event.key,
+        mark: outcome && !outcome.foul ? outcome.mark.toFixed(2) : props.stats.seasonBest,
+        verdict,
+      })
     return
   }
   dipped = true
@@ -375,15 +403,16 @@ function judgeDip(tapTime: number | null) {
   }
   if (tapTime !== null) vibrate(won ? 60 : 30)
 
-  // Print the photo finish and switch the camera off straight away
+  // Switch the camera off straight away; print the photo finish once the moment has played
   photo.stop()
-  photoCanvas = photo.compose({
-    name: props.stats.athleteName,
-    discipline: event.key,
-    mark: props.stats.seasonBest,
-    verdict: result.value.title,
-  })
-  photoUrl.value = photoCanvas?.toDataURL('image/jpeg', 0.9) ?? null
+  const verdict = result.value.title
+  pendingPhoto = () =>
+    photo.compose({
+      name: props.stats.athleteName,
+      discipline: event.key,
+      mark: props.stats.seasonBest,
+      verdict,
+    })
 }
 
 // ---- Share
@@ -417,6 +446,7 @@ const nextFrame = () => new Promise((resolve) => requestAnimationFrame(() => set
 async function startShare() {
   if (!player) return
   phase.value = 'share'
+  printPhoto()
   // The backdrop for every card: your mark, without your rival's (they get one card of their own)
   wrap?.hideRival()
   const background = await player.snapshot()
@@ -690,6 +720,7 @@ function onFrame(t: number) {
     }
   }
 
+  if (phase.value === 'finish' && t >= T.cross + 0.27) printPhoto()
   if (phase.value === 'finish' && t >= T.settled - 0.1) void startShare()
 
   // ---- Overlay
@@ -771,6 +802,7 @@ onBeforeUnmount(() => {
   for (const timer of [gunTimer, autoLaunchTimer, penaltyTimer, clapTimer, ...cueTimers]) clearTimeout(timer)
   clearInterval(heartbeatTimer)
   for (const card of cards.value) URL.revokeObjectURL(card.url)
+  if (photoUrl.value) URL.revokeObjectURL(photoUrl.value)
   player?.dispose()
   audio.dispose()
 })

@@ -23,17 +23,31 @@ export interface PhotoFinishLabels {
   verdict: string
 }
 
+let filterWorks: boolean | null = null
+/** Whether this browser really applies ctx.filter (some expose it and ignore it): draw red through grayscale and look */
+function canvasFilterWorks() {
+  if (filterWorks !== null) return filterWorks
+  try {
+    const probe = document.createElement('canvas')
+    probe.width = probe.height = 1
+    const ctx = probe.getContext('2d', { willReadFrequently: true })!
+    ctx.filter = 'grayscale(1)'
+    ctx.fillStyle = '#ff0000'
+    ctx.fillRect(0, 0, 1, 1)
+    const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data
+    filterWorks = Math.abs(r! - g!) < 8 && Math.abs(g! - b!) < 8
+  } catch {
+    filterWorks = false
+  }
+  return filterWorks
+}
+
 export function createPhotoFinish() {
   let stream: MediaStream | null = null
   const video = document.createElement('video')
   video.muted = true
   video.playsInline = true
   video.setAttribute('playsinline', '')
-
-  const work = document.createElement('canvas')
-  work.width = WORK_W
-  work.height = WORK_H
-  const workCtx = work.getContext('2d', { willReadFrequently: true })!
 
   const streak = document.createElement('canvas')
   streak.width = 220
@@ -80,11 +94,16 @@ export function createPhotoFinish() {
       }
     },
 
-    /** One column per frame while dipping */
+    /** One column per frame while dipping: the middle of the picture, straight from the video */
     sample() {
       if (!stream || columns >= streak.width || video.readyState < 2) return
-      if (!drawFrame(workCtx, WORK_W, WORK_H)) return
-      streakCtx.drawImage(work, Math.round(WORK_W * 0.5), 0, 1, WORK_H, columns, 0, 1, WORK_H)
+      const vw = video.videoWidth
+      const vh = video.videoHeight
+      if (!vw || !vh) return
+      // The same crop as a cover-fitted frame (mirroring doesn't move the middle column)
+      const scale = Math.max(WORK_W / vw, WORK_H / vh)
+      const sh = WORK_H / scale
+      streakCtx.drawImage(video, Math.floor(vw / 2), (vh - sh) / 2, 1, sh, columns, 0, 1, WORK_H)
       columns++
     },
 
@@ -122,19 +141,24 @@ export function createPhotoFinish() {
       ctx.fillStyle = '#000'
       ctx.fillRect(0, 0, W, H)
 
-      // The print: time streak up to the line, the face at the line
+      // The print: time streak up to the line, the face at the line. Grayscale, contrast 1.35,
+      // brightness 1.15: by the canvas filter where it works (fast), by hand where it doesn't (iOS Safari)
       const imageH = H - top - bottom
+      const gpu = canvasFilterWorks()
+      if (gpu) ctx.filter = 'grayscale(1) contrast(1.35) brightness(1.15)'
       if (columns > 0) ctx.drawImage(streak, 0, 0, columns, WORK_H, 0, top, line, imageH)
       ctx.drawImage(face, 0, 0, face.width, face.height, line, top, W - line, imageH)
-      // Grayscale, contrast 1.35, brightness 1.15 by hand: iOS Safari ignores ctx.filter
-      const image = ctx.getImageData(0, top, W, imageH)
-      const px = image.data
-      for (let i = 0; i < px.length; i += 4) {
-        const luma = 0.299 * px[i]! + 0.587 * px[i + 1]! + 0.114 * px[i + 2]!
-        const value = (((luma - 127.5) * 1.35 + 127.5) * 1.15) | 0
-        px[i] = px[i + 1] = px[i + 2] = value < 0 ? 0 : value > 255 ? 255 : value
+      if (gpu) ctx.filter = 'none'
+      else {
+        const image = ctx.getImageData(0, top, W, imageH)
+        const px = image.data
+        for (let i = 0; i < px.length; i += 4) {
+          const luma = 0.299 * px[i]! + 0.587 * px[i + 1]! + 0.114 * px[i + 2]!
+          const value = (((luma - 127.5) * 1.35 + 127.5) * 1.15) | 0
+          px[i] = px[i + 1] = px[i + 2] = value < 0 ? 0 : value > 255 ? 255 : value
+        }
+        ctx.putImageData(image, 0, top)
       }
-      ctx.putImageData(image, 0, top)
       // Neon-tinted monochrome
       ctx.globalCompositeOperation = 'multiply'
       ctx.fillStyle = 'rgb(175, 255, 120)'

@@ -215,8 +215,9 @@ export function drawCover(ctx: CanvasRenderingContext2D, photo: CanvasImageSourc
 
 const filtered = new WeakMap<Photo, Map<string, HTMLCanvasElement>>()
 
-/** A recoloured copy of the photo, made once per look */
-function remap(photo: Photo, key: string, map: (lum: number, r: number, g: number, b: number) => [number, number, number]) {
+/** A recoloured copy of the photo, made once per look. Every look depends only on brightness, so it
+ *  goes through a 256-entry table: no work per pixel beyond a lookup (phones print these mid-deck). */
+function remap(photo: Photo, key: string, map: (lum: number) => [number, number, number]) {
   let cache = filtered.get(photo)
   if (!cache) filtered.set(photo, (cache = new Map()))
   const hit = cache.get(key)
@@ -228,12 +229,14 @@ function remap(photo: Photo, key: string, map: (lum: number, r: number, g: numbe
   ctx.drawImage(photo, 0, 0)
   const image = ctx.getImageData(0, 0, canvas.width, canvas.height)
   const d = image.data
+  const table = new Uint8ClampedArray(256 * 3)
+  for (let v = 0; v < 256; v++) table.set(map(v / 255), v * 3)
   for (let i = 0; i < d.length; i += 4) {
-    const lum = (0.299 * d[i]! + 0.587 * d[i + 1]! + 0.114 * d[i + 2]!) / 255
-    const [r, g, b] = map(lum, d[i]!, d[i + 1]!, d[i + 2]!)
-    d[i] = r
-    d[i + 1] = g
-    d[i + 2] = b
+    // Luma in 0..255 with integer weights (77 + 150 + 29 = 256)
+    const t = ((77 * d[i]! + 150 * d[i + 1]! + 29 * d[i + 2]!) >> 8) * 3
+    d[i] = table[t]!
+    d[i + 1] = table[t + 1]!
+    d[i + 2] = table[t + 2]!
   }
   ctx.putImageData(image, 0, 0)
   cache.set(key, canvas)

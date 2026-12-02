@@ -150,6 +150,25 @@ export interface IntroPlayer {
   dispose(): void
 }
 
+/** The softest the scene gets on a struggling phone (in device pixels per CSS pixel) */
+const MIN_RATIO = 0.7
+const QUALITY_KEY = 'tw-quality'
+function readQuality() {
+  try {
+    const value = Number.parseFloat(localStorage.getItem(QUALITY_KEY) ?? '')
+    return Number.isFinite(value) ? value : null
+  } catch {
+    return null
+  }
+}
+function writeQuality(value: number) {
+  try {
+    localStorage.setItem(QUALITY_KEY, String(value))
+  } catch {
+    // Private mode: the phone just finds its level again next time
+  }
+}
+
 /**
  * Renders an IntroScene into a canvas with neon bloom and a cinematic grade.
  * The clock only drives `t`; the scene decides what the world looks like at that time.
@@ -176,10 +195,15 @@ export function createIntroPlayer(
   const grade = new ShaderPass(gradeShader)
   composer.addPass(grade)
 
+  // Resolution follows the phone: sharp where it keeps up, softer (and smooth) where it doesn't.
+  // The level a phone settles on is remembered, so the next run starts there.
+  const maxRatio = Math.min(window.devicePixelRatio || 1, 2)
+  let ratio = Math.max(MIN_RATIO, Math.min(maxRatio, readQuality() ?? maxRatio))
+
   function resize() {
     const width = canvas.clientWidth || window.innerWidth
     const height = canvas.clientHeight || window.innerHeight
-    const pixelRatio = Math.min(window.devicePixelRatio, 2)
+    const pixelRatio = ratio
     renderer.setPixelRatio(pixelRatio)
     renderer.setSize(width, height, false)
     composer.setPixelRatio(pixelRatio)
@@ -193,6 +217,48 @@ export function createIntroPlayer(
   const observer = new ResizeObserver(resize)
   observer.observe(canvas)
   resize()
+  // Compile every shader now, not the first time each thing comes into view mid-run
+  renderer.compile(intro.scene, intro.camera)
+
+  // Frame times while the scene plays: if the typical frame misses ~48fps, step the resolution down.
+  // A step that doesn't make frames faster (the phone is busy elsewhere, not drawing) is undone, and
+  // then the resolution is left alone: softer for nothing would be worse.
+  const samples: number[] = []
+  let warmup = 90
+  let settled = false
+  let before: { ratio: number; typical: number } | null = null
+  function adapt(dtMs: number) {
+    // Not in the first frames (still settling), not on one-off stalls (a tab switch, a card printing),
+    // and not in the slow-motion moment that is timed by the player's tap
+    if (settled) return
+    if (warmup > 0) {
+      warmup--
+      return
+    }
+    if (dtMs > 150 || (rate > 0.05 && rate < 0.95)) return
+    samples.push(dtMs)
+    if (samples.length < 40) return
+    samples.sort((a, b) => a - b)
+    const typical = samples[samples.length >> 1]!
+    samples.length = 0
+    if (before && typical > before.typical * 0.88) {
+      ratio = before.ratio
+      settled = true
+      writeQuality(ratio)
+      resize()
+      return
+    }
+    if (typical <= 21 || ratio <= MIN_RATIO) {
+      before = null
+      return
+    }
+    before = { ratio, typical }
+    ratio = Math.max(MIN_RATIO, ratio > 1 ? ratio - 0.25 : ratio - 0.15)
+    writeQuality(ratio)
+    resize()
+    // Give the new size a moment before judging it
+    warmup = 20
+  }
 
   // Time accumulates at `rate`, so interactive scenes can play in bullet time or hold a moment
   let time = 0
@@ -204,8 +270,10 @@ export function createIntroPlayer(
 
   function render() {
     const now = performance.now()
-    const dt = Math.min((now - last) / 1000, 0.1)
+    const rawMs = now - last
+    const dt = Math.min(rawMs / 1000, 0.1)
     last = now
+    adapt(rawMs)
     if (frozenAt === null) time += dt * rate
     else time = frozenAt
 
