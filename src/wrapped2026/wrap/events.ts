@@ -10,7 +10,7 @@ import type { HurdleSpec } from '../intro/scenes/race'
 export type EventKind = 'run' | 'jump' | 'throw'
 
 /** Which scene stages a jump or a throw */
-export type FieldStyle = 'longJump' | 'vault' | 'javelin' | 'discus'
+export type FieldStyle = 'longJump' | 'tripleJump' | 'vault' | 'javelin' | 'discus'
 
 export interface WrapEvent {
   /** Short label, as the API returns it: "100m", "400mH", "Long Jump" */
@@ -66,6 +66,9 @@ export function eventFor(discipline: string, sex: 'M' | 'W' | null | undefined):
       }
     case 'Long Jump':
       return { key: 'Long Jump', kind: 'jump', style: 'longJump', title: 'LONG JUMP', distance: 48, runTime: 3.2 }
+    case 'Triple Jump':
+      // The long jump's runway, with the board far back: hop, step and jump come after the one tap
+      return { key: 'Triple Jump', kind: 'jump', style: 'tripleJump', title: 'TRIPLE JUMP', distance: 48, runTime: 3.2 }
     case 'Pole Vault':
       return { key: 'Pole Vault', kind: 'jump', style: 'vault', title: 'POLE VAULT', distance: 44, runTime: 3.3 }
     case 'Javelin Throw':
@@ -85,6 +88,7 @@ export function fieldStyleOf(discipline: string | null | undefined): FieldStyle 
   if (name.includes('vault')) return 'vault'
   if (name.includes('discus')) return 'discus'
   if (name.includes('javelin') || name.includes('throw') || name.includes('shot') || name.includes('hammer')) return 'javelin'
+  if (name.includes('triple')) return 'tripleJump'
   if (name.includes('jump')) return 'longJump'
   return null
 }
@@ -153,6 +157,33 @@ export const FIELD_RULES: Record<FieldStyle, FieldRules> = {
     rule: {
       title: ['Tap to', 'run, then jump'],
       text: 'One tap starts your run-up. The run-up runs itself. Tap again right on the board.',
+      warn: 'Too late and you’re over the board: red flag.',
+      moment: 'take off',
+    },
+    better: 'further',
+    best: 'longest',
+    people: 'jumpers',
+    verb: 'JUMPED',
+    finale: 'Rematch on the runway. *Hit the board.*',
+  },
+  tripleJump: {
+    cue: 'Jump!',
+    start: 'Tap to start your run-up',
+    note: 'Then tap again right on the board',
+    calls: RUNWAY,
+    moment: 'Takeoff',
+    word: 'takeoff',
+    none: 'No jump',
+    late: 'Over the board',
+    lateTier: 'FOUL',
+    early: 'Took off early',
+    earlyTier: (lost) => `${Math.round(lost * 100)} CM EARLY`,
+    dare: 'Can you hit the board?',
+    scale: { perfect: 0.1, good: 0.06, edge: 0.05, rate: 5, max: 1.4 },
+    foulMark: 0.92,
+    rule: {
+      title: ['Tap to', 'run, then jump'],
+      text: 'One tap starts your run-up. The run-up runs itself. Tap again right on the board. Hop, step and jump do the rest.',
       warn: 'Too late and you’re over the board: red flag.',
       moment: 'take off',
     },

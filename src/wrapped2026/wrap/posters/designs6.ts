@@ -17,6 +17,7 @@ import {
   font,
   grain,
   mono,
+  properName,
   roundRect,
   seeded,
   shade,
@@ -42,8 +43,9 @@ const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'Ju
 const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`
 
 /** Best first: lower times, higher distances */
-function ranked(d: PosterData) {
-  return [...d.marks].sort((a, b) => (d.field ? b.value - a.value : a.value - b.value))
+/** Best first; `legalOnly` leaves out wind-aided marks (for anything called a best) */
+function ranked(d: PosterData, legalOnly = false) {
+  return d.marks.filter((m) => !legalOnly || m.legal).sort((a, b) => (d.field ? b.value - a.value : a.value - b.value))
 }
 
 /** "10 July" */
@@ -77,6 +79,12 @@ export function topFive(ctx: CanvasRenderingContext2D, d: PosterData, photo: Pho
   ctx.beginPath()
   ctx.arc(cx, cy, r, 0, Math.PI * 2)
   ctx.stroke()
+
+  // Whose five: the name under the photo
+  ctx.fillStyle = '#000'
+  ctx.textAlign = 'center'
+  fit(ctx, upper(d.name), 40, 2 * r + 40, { weight: 900, stretch: 'expanded', spacing: 4 })
+  ctx.fillText(upper(d.name), cx, cy + r + 58)
 
   drawLogo(ctx, 70, SAFE_TOP - 40, 44)
   ctx.fillStyle = '#000'
@@ -168,7 +176,9 @@ export function theGrind(ctx: CanvasRenderingContext2D, d: PosterData, photo: Ph
   ctx.fillStyle = 'rgba(125,255,30,0.85)'
   font(ctx, 30, { family: MONO, weight: 700 })
   const handle = d.last.toLowerCase().normalize('NFD').replace(/[^a-z]/g, '') || 'athlete'
-  ctx.fillText(`${handle}@trackwrapped:~$ wrap --season ${d.year}`, x, SAFE_TOP - 20)
+  const command = `${handle}@trackwrapped:~$ wrap "${properName(d.name)}" ${d.year}`
+  fit(ctx, command, 30, W - 200, { family: MONO, weight: 700 })
+  ctx.fillText(command, x, SAFE_TOP - 20)
 
   // The portrait, in characters
   ascii(ctx, photo, x, SAFE_TOP + 40, 62, 40, 15.5)
@@ -231,8 +241,8 @@ export function theGrind(ctx: CanvasRenderingContext2D, d: PosterData, photo: Ph
 // ---- 26: Glow up
 
 export function glowUp(ctx: CanvasRenderingContext2D, d: PosterData, photo: Photo) {
-  const best = ranked(d)[0]
-  const first = d.marks[0]
+  const best = ranked(d, true)[0]
+  const first = d.marks.find((m) => m.legal)
   // Before: cold black and white. After: in colour with the neon in it.
   const split = W / 2
   ctx.save()
@@ -286,6 +296,12 @@ export function glowUp(ctx: CanvasRenderingContext2D, d: PosterData, photo: Phot
   ctx.fillStyle = '#fff'
   fit(ctx, 'THE GLOW UP', 170, W - 120, { weight: 900, stretch: 'expanded', spacing: -2 })
   ctx.fillText('THE GLOW UP', W / 2, SAFE_TOP + 150)
+  ctx.save()
+  ctx.shadowColor = 'rgba(0,0,0,0.8)'
+  ctx.shadowBlur = 16
+  fit(ctx, upper(d.name), 44, W - 240, { weight: 800, stretch: 'expanded', spacing: 12 })
+  ctx.fillText(upper(d.name), W / 2, SAFE_TOP + 225)
+  ctx.restore()
 
   // The numbers: then, the jump, now
   const then = d.progress ? first : null
@@ -461,7 +477,8 @@ export function hotTakes(ctx: CanvasRenderingContext2D, d: PosterData, photo: Ph
   ctx.font = `400 64px ${MARKER}`
   if ('letterSpacing' in ctx) ctx.letterSpacing = '0px'
   ctx.textAlign = 'left'
-  ctx.fillText('me →', 70, SAFE_TOP + 400)
+  const me = `${properName(d.name) || 'me'} →`
+  ctx.fillText(me, 70, SAFE_TOP + 400, W - 160)
   ctx.restore()
 
   // The takes, as stickers: number big, label, the quip in marker

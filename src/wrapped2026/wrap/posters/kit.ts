@@ -25,6 +25,13 @@ export const MARKER = '"Permanent Marker", "Comic Sans MS", cursive'
 
 // ---- The season, as poster copy
 
+/** A song as the cards show it: Spotify's title, the artist when known, the cover art when it loaded */
+export interface Song {
+  title: string
+  artist: string
+  cover: (CanvasImageSource & { width: number; height: number }) | null
+}
+
 export interface PosterData {
   year: number
   name: string
@@ -66,13 +73,15 @@ export interface PosterData {
   beaten: number
   archetype: { title: string; line: string }
   /** Main event marks in date order (for charts) and the season's first → best */
-  marks: Array<{ value: number; mark: string; date: string; place: number | null; wind: number | null; city: string | null }>
+  marks: Array<{ value: number; mark: string; date: string; place: number | null; wind: number | null; city: string | null; legal: boolean }>
   progress: { first: string; best: string; delta: string } | null
   /** Short honest lines about the season ("4th ×3: medal-adjacent") */
   roasts: Array<{ label: string; value: string; quip: string }>
   /** The meets, in order */
   tour: Array<{ date: string; city: string; country: string; meet: string }>
   reaction: number | null
+  /** The walk-out song, when one was picked (set by the wrap; the design vote shows a stand-in) */
+  song?: Song | null
   avgWind: number | null
 }
 
@@ -96,18 +105,28 @@ export function posterData(stats: WrapStats, reaction: number | null = null): Po
   const field = stats.kind === 'jump' || stats.kind === 'throw'
   const results = stats.results ?? []
   const main = results.filter((r) => r.discipline === stats.discipline)
+  // A wind-aided mark (over +2.0 m/s) is shown, as "15.72w", but never counts as a best
   const marks = main
-    .map((r) => ({ value: markValue(r.mark), mark: r.mark ?? '', date: r.date, place: r.place, wind: r.wind, city: r.city }))
+    .map((r) => ({
+      value: markValue(r.mark),
+      mark: `${r.mark ?? ''}${!r.legal && r.wind !== null && r.wind > 2 ? 'w' : ''}`,
+      date: r.date,
+      place: r.place,
+      wind: r.wind,
+      city: r.city,
+      legal: r.legal !== false,
+    }))
     .filter((m): m is PosterData['marks'][number] => m.value !== null)
+  const legal = marks.filter((m) => m.legal)
   let progress: PosterData['progress'] = null
-  if (marks.length >= 2) {
-    const firstMark = marks[0]!
-    const best = field ? Math.max(...marks.map((m) => m.value)) : Math.min(...marks.map((m) => m.value))
+  if (legal.length >= 2) {
+    const firstMark = legal[0]!
+    const best = field ? Math.max(...legal.map((m) => m.value)) : Math.min(...legal.map((m) => m.value))
     const gain = field ? best - firstMark.value : firstMark.value - best
     if (gain > 0.001) {
       progress = {
         first: firstMark.mark,
-        best: marks.find((m) => m.value === best)!.mark,
+        best: legal.find((m) => m.value === best)!.mark,
         delta: field ? `+${gain.toFixed(2)}m` : `−${gain.toFixed(2)}s`,
       }
     }
@@ -388,6 +407,15 @@ export function barcode(ctx: CanvasRenderingContext2D, text: string, x: number, 
 }
 
 export const upper = (text: string) => text.toLocaleUpperCase()
+
+/** "Žiga BENKO" as it's written in a sentence: "Žiga Benko" (World Athletics writes surnames in capitals) */
+export function properName(name: string) {
+  return name
+    .trim()
+    .split(/([\s-]+)/)
+    .map((part) => (part.length > 1 && part === part.toLocaleUpperCase() && /\p{L}/u.test(part) ? part[0] + part.slice(1).toLocaleLowerCase() : part))
+    .join('')
+}
 
 /** Text that pulls in every subset names need (Latin, then the accents: Ž, Ł, Ő, Ğ…) */
 const SAMPLE = 'Aa1 ŽžŠšČčĆćĐđŁłŐőŰűĞğİıŞşÅåØøÆæÉéÑñÜüÖöÄäß'

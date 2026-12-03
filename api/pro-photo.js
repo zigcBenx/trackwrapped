@@ -11,7 +11,7 @@ import { STYLE_NAMES, generate, inspect, validPhoto } from './_lib/proPhoto.js'
  * everyone, both adjustable with PRO_PHOTO_PER_VISITOR and PRO_PHOTO_PER_DAY.
  */
 
-const PER_VISITOR = Number(process.env.PRO_PHOTO_PER_VISITOR) || 16
+const PER_VISITOR = Number(process.env.PRO_PHOTO_PER_VISITOR) || 20
 const PER_DAY = Number(process.env.PRO_PHOTO_PER_DAY) || 400
 /** Face checks cost almost nothing, but are capped too */
 const CHECKS_PER_VISITOR = 40

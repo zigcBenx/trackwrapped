@@ -90,7 +90,9 @@ export function progression(ctx: CanvasRenderingContext2D, d: PosterData, photo:
     ctx.shadowBlur = 24
     ctx.stroke()
     ctx.shadowBlur = 0
-    const bestValue = d.field ? hi : lo
+    // The season best is the best legal mark (a wind-aided one shows, but doesn't count)
+    const legalValues = marks.filter((m) => m.legal).map((m) => m.value)
+    const bestValue = legalValues.length ? (d.field ? Math.max(...legalValues) : Math.min(...legalValues)) : d.field ? hi : lo
     marks.forEach((m, i) => {
       const best = m.value === bestValue
       ctx.fillStyle = best ? NEON : '#fff'

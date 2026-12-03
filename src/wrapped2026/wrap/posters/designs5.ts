@@ -305,6 +305,13 @@ export function trackYourYear(ctx: CanvasRenderingContext2D, d: PosterData, phot
   ctx.fillText('YEAR.', x, 690)
   ctx.restore()
 
+  // Whose year: the name under the title
+  ctx.fillStyle = '#fff'
+  fit(ctx, upper(d.name), 56, 620, { family: SPORT, weight: 800, italic: true, spacing: 8 })
+  ctx.fillText(upper(d.name), x, 790)
+  ctx.fillStyle = NEON
+  ctx.fillRect(x, 812, 90, 6)
+
   ctx.fillStyle = 'rgba(255,255,255,0.85)'
   sport(ctx, 40, 500, true, 14)
   ctx.fillText('YOUR BEST', x, 880)
@@ -340,9 +347,10 @@ export function trackWrapped(ctx: CanvasRenderingContext2D, d: PosterData, photo
 
   drawLogo(ctx, W / 2, 206, 54, { align: 'center', plate: false })
   ctx.textAlign = 'center'
-  ctx.fillStyle = 'rgba(255,255,255,0.8)'
-  sport(ctx, 32, 500, true, 14)
-  ctx.fillText(`YOUR ${d.year} SEASON`, W / 2, 310)
+  ctx.fillStyle = '#fff'
+  const whose = `${upper(d.name)}  ·  ${d.year}`
+  fit(ctx, whose, 40, W - 200, { family: SPORT, weight: 700, italic: true, spacing: 12 })
+  ctx.fillText(whose, W / 2, 310)
   ctx.fillStyle = silver(ctx, 470, 175)
   fit(ctx, 'TRACK', 180, 760, { family: SPORT, weight: 900, italic: true, spacing: -3 })
   ctx.fillText('TRACK', W / 2, 470)
@@ -440,9 +448,10 @@ export function inNumbers(ctx: CanvasRenderingContext2D, d: PosterData, photo: P
 
   drawLogo(ctx, W / 2, 206, 54, { align: 'center', plate: false })
   ctx.textAlign = 'center'
-  ctx.fillStyle = 'rgba(255,255,255,0.75)'
-  sport(ctx, 32, 500, false, 15)
-  ctx.fillText(`YOUR ${d.year} WRAPPED`, W / 2, 312)
+  ctx.fillStyle = '#fff'
+  const whose = `${upper(d.name)}  ·  ${d.year}`
+  fit(ctx, whose, 38, W - 200, { family: SPORT, weight: 700, spacing: 13 })
+  ctx.fillText(whose, W / 2, 312)
   ctx.fillStyle = silver(ctx, 450, 140)
   fit(ctx, 'TRACK YEAR', 150, 920, { family: SPORT, weight: 900, italic: true, spacing: -3 })
   ctx.fillText('TRACK YEAR', W / 2, 450)

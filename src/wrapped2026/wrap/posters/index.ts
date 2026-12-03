@@ -5,6 +5,7 @@ import { moviePoster, passport, progression, stadiumClock, tarot } from './desig
 import { inNumbers, trackWrapped, trackYourYear } from './designs5'
 import { filmStill, glowUp, hotTakes, theGrind, topFive } from './designs6'
 import { headliner } from './designs7'
+import { walkOut } from './designs8'
 import { H, W, type PosterData, type Photo } from './kit'
 
 export { ensurePosterFonts, loadPhoto, posterData, type PosterData, type Photo } from './kit'
@@ -53,9 +54,10 @@ const list: Array<[string, PosterDesign['draw']]> = [
   ['Film still', filmStill],
   ['Hot takes', hotTakes],
   ['Headliner', headliner],
+  ['Walk-out song', walkOut],
 ]
 /** Dealt first: your name in lights, then the pro set alternating with the five with their own personalities */
-const FEATURED = ['Headliner', 'Track your year', 'Top five', 'Glow up', 'Film still', 'The grind', 'Hot takes', 'Track Wrapped', 'In numbers']
+const FEATURED = ['Headliner', 'Walk-out song', 'Track your year', 'Top five', 'Glow up', 'Film still', 'The grind', 'Hot takes', 'Track Wrapped', 'In numbers']
 
 export const POSTERS: PosterDesign[] = list.map(([name, draw], i) => ({
   no: String(i + 1).padStart(2, '0'),

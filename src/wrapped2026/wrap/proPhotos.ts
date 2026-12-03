@@ -16,13 +16,34 @@ import type { Photo } from './posters/kit'
 
 /** The styles, in the order the shots are shown; the ids are the ones /api/pro-photo knows */
 export const PACK = {
-  price: '€4.99',
+  price: '€2.99',
+  /** Makes per purchase: the pack, then three tries again (with the same photo or another) */
+  makes: 4,
   styles: [
     { id: 'floodlights', name: 'Floodlights', url: floodlightsUrl },
     { id: 'victory', name: 'Victory', url: victoryUrl },
     { id: 'focus', name: 'Focus', url: focusUrl },
     { id: 'reset', name: 'The reset', url: resetUrl },
   ],
+}
+
+const MAKES_KEY = 'tw-pro-makes'
+
+/** Makes left from the last purchase (kept on this device; the server caps a day's shots too) */
+export function makesLeft(): number {
+  try {
+    return Math.max(0, Math.min(PACK.makes, Number(localStorage.getItem(MAKES_KEY)) || 0))
+  } catch {
+    return 0
+  }
+}
+
+export function setMakesLeft(left: number) {
+  try {
+    localStorage.setItem(MAKES_KEY, String(left))
+  } catch {
+    // Private mode: the count lasts as long as the page
+  }
 }
 
 /** What the wait says, one line after another (it takes about half a minute) */
@@ -85,7 +106,7 @@ export interface Look {
 }
 
 /** The face, cropped square with room for hair and chin, sharp enough to copy: up to 512px */
-function faceCrop(photo: Photo, box: [number, number, number, number]) {
+function faceCrop(photo: Photo, box: Box) {
   const [l, t, r, b] = [box[0] * photo.width, box[1] * photo.height, box[2] * photo.width, box[3] * photo.height]
   const side = Math.min(Math.max(r - l, b - t) * 1.8, photo.width, photo.height)
   const x = Math.min(Math.max((l + r) / 2 - side / 2, 0), photo.width - side)
@@ -100,29 +121,40 @@ function faceCrop(photo: Photo, box: [number, number, number, number]) {
   return canvas.toDataURL('image/jpeg', 0.92)
 }
 
+type Box = [number, number, number, number]
+
+/** The photo, ready to send, and what the face check said about it */
+export interface Prepared {
+  upload: string
+  look: Look
+  /** The face close-up sent with every shot, when it's kept */
+  face: string | null
+  /** Where the face is, as fractions of the photo [left, top, right, bottom], when one was found */
+  box: Box | null
+}
+
 /** Checks the face; if the check itself fails, the face stays out (never guessed) */
-async function look(photo: Photo, upload: string): Promise<{ look: Look; face: string | null }> {
+export async function prepare(photo: Photo): Promise<Prepared> {
+  const upload = toUpload(photo)
+  const hidden = (reason: Look['reason'], box: Box | null = null): Prepared => ({ upload, look: { showFace: false, reason }, face: null, box })
   try {
-    const { face, box } = await post<{ face: 'clear' | 'unclear' | 'hidden'; box: [number, number, number, number] | null }>({ photo: upload, inspect: true })
-    if (face !== 'clear' || !box) return { look: { showFace: false, reason: face === 'unclear' ? 'unclear' : 'hidden' }, face: null }
-    if ((box[2] - box[0]) * photo.width < MIN_FACE_PX) return { look: { showFace: false, reason: 'small' }, face: null }
-    return { look: { showFace: true, reason: 'clear' }, face: faceCrop(photo, box) }
+    const { face, box } = await post<{ face: 'clear' | 'unclear' | 'hidden'; box: Box | null }>({ photo: upload, inspect: true })
+    if (face !== 'clear' || !box) return hidden(face === 'unclear' ? 'unclear' : 'hidden', box)
+    if ((box[2] - box[0]) * photo.width < MIN_FACE_PX) return hidden('small', box)
+    return { upload, look: { showFace: true, reason: 'clear' }, face: faceCrop(photo, box), box }
   } catch (error) {
     // Out of checks for today, and the like: that's an answer for the athlete, not a reason to guess
     if (/tomorrow|resting/i.test((error as Error).message)) throw error
-    return { look: { showFace: false, reason: 'hidden' }, face: null }
+    return hidden('hidden')
   }
 }
 
 /**
- * Makes the pack. `onLook` hears first whether the face is kept; `onShot` gets each shot as it arrives
- * (in whatever order they finish). Resolves with the shots that worked; rejects only if none did,
- * with a message to show.
+ * Makes the pack from a prepared photo. `onShot` gets each shot as it arrives (in whatever order they
+ * finish). Resolves with the shots that worked; rejects only if none did, with a message to show.
  */
-export async function createPack(photo: Photo, discipline: string, onShot: (shot: ProShot) => void, onLook?: (look: Look) => void): Promise<ProShot[]> {
-  const upload = toUpload(photo)
-  const { look: chosen, face } = await look(photo, upload)
-  onLook?.(chosen)
+export async function createPack(prepared: Prepared, discipline: string, onShot: (shot: ProShot) => void): Promise<ProShot[]> {
+  const { upload, face } = prepared
   let firstError = ''
   const shots = await Promise.all(
     PACK.styles.map(async (style) => {

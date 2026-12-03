@@ -5,30 +5,38 @@
  *
  * Faces: before the pack is made, a vision model looks at the photo (`inspect`). When the face is
  * clear, a close-up crop of it goes along as a second reference, so all four shots keep the same
- * face. When it isn't, every style switches to a version where the face can't be seen: we'd rather
+ * face. Keeping the face identical matters more than anything else in a shot: the prompt says so first,
+ * and the poses keep the head towards the camera. (A vision model judging "same person?" afterwards was
+ * tried and dropped: it passed strangers and failed true likenesses.) The model was picked side by side
+ * on real photos: gpt-image-2.6-flare kept faces as well as gpt-image-2 (better than Gemini's image
+ * models, which slimmed and sharpened them) in about 7 s a shot instead of 24. When it isn't, every style switches to a version where the face can't be seen: we'd rather
  * show the back of your head than invent a face that isn't yours.
  */
 
-export const MODEL = 'openai/gpt-image-2'
+export const MODEL = 'openai/gpt-image-2.6-flare'
 /** Looks at the photo before the pack: is the face clear enough to keep, and where is it */
 export const INSPECT_MODEL = 'google/gemini-3.5-flash'
 
-/** Each style, as the scene to stage the athlete in: with the face shown, and without */
+/**
+ * Each style, as the scene to stage the athlete in: with the face shown, and without. The face versions
+ * keep the head turned towards the camera with a calm or determined look, close to how faces are in
+ * most photos: a roaring mouth or a bowed head is where a face drifts away from the person's own.
+ */
 const STYLES = {
   floodlights: {
-    face: 'Seen from behind and slightly to the side, standing on the track and looking up at the stadium floodlights, haze in the air, dramatic rim light on the shoulders.',
+    face: 'Standing on the track under the stadium floodlights, body turned slightly away, head turned back over the shoulder towards the camera with a calm, confident look, haze in the air, dramatic rim light on the shoulders.',
     faceless: 'Seen from directly behind, standing on the track and looking up at the stadium floodlights so only the back of the head shows, haze in the air, dramatic rim light on the shoulders.',
   },
   victory: {
-    face: 'Just crossed the finish line and roaring in victory, arms spread wide, head tilted back, low camera angle, sweat on the skin, crowd and floodlights blurred behind.',
+    face: 'Just crossed the finish line, fists clenched in celebration, looking straight into the camera with a proud, fierce look, mouth closed, sweat on the skin, the crowd and floodlights blurred behind.',
     faceless: 'Seen from behind just after crossing the finish line, arms raised wide in victory towards the roaring crowd and the floodlights, sweat on the shoulders, low camera angle.',
   },
   focus: {
-    face: 'From behind in three-quarter view, hands on hips catching their breath after a race, a plain paper race bib with a number pinned to the back, floodlights flaring in the haze.',
+    face: 'Facing the camera, hands on hips, catching their breath after a race, a plain paper race bib with a number pinned to the front, an intense focused look straight into the lens, floodlights flaring in the haze behind.',
     faceless: 'From directly behind, hands on hips catching their breath after a race, head turned away towards the track, a plain paper race bib with a number pinned to the back, floodlights flaring in the haze.',
   },
   reset: {
-    face: 'Head bowed and eyes down in a quiet moment before the race, shoulders lit from behind by a single floodlight, the empty stands dark behind them.',
+    face: 'A close portrait from the chest up in a quiet moment before the race, looking just past the camera with a calm, focused expression, lit from the side and behind by a single floodlight, the empty stands dark behind them.',
     faceless: 'A backlit silhouette in a quiet moment before the race, head bowed, lit only from behind by a single blinding floodlight so the face is completely in black shadow, the empty stands dark behind them.',
   },
 }
@@ -55,7 +63,7 @@ export function promptFor(style, discipline, faceless = false) {
   return [
     faceless
       ? `A photograph of the person in the reference image as an elite ${athlete} in a big athletics stadium at night. Keep their build, skin tone, hair colour and hairstyle. Their face is never visible in this photo: it is turned away from the camera or lost in deep shadow, and no facial features can be seen.`
-      : `A photograph of the person in the reference images as an elite ${athlete} in a big athletics stadium at night. The first reference shows the person; the second is a close-up of the same person's face. Keep their identity exactly: the same face shape, eyes, eyebrows, nose, mouth, jawline, ears, skin tone and texture, hair colour and hairstyle, and any facial hair. Do not beautify, slim, de-age or otherwise change their face; it must be instantly recognisable as them.`,
+      : `A real photograph of the exact person in the reference images, as an elite ${athlete} in a big athletics stadium at night. The first reference shows the person; the second is a close-up of the same person's face. Their face is the most important thing in this image and must be identical to the reference, as if it were the same photo of them: the same face shape and proportions, eyes and eye shape, eyebrows, nose, lips, jaw and chin, ears, hairline, skin tone, skin texture, freckles, moles and marks, hair colour and hairstyle, and any facial hair. Keep their real age and their real body build. Do not beautify, idealise, slim, add muscle, sharpen the jaw, de-age or otherwise change them; someone who knows them must recognise them instantly.`,
     STYLES[style][faceless ? 'faceless' : 'face'],
     'They wear a plain black athletics singlet with no logos.',
     'Cinematic sports photography on a full-frame camera, deep shadows, a dark moody colour grade with a faint green tint, photorealistic.',

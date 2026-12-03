@@ -198,7 +198,7 @@ onMounted(async () => {
 
       <template v-else-if="season">
         <p class="card-title">Your {{ season.mainLabel }} wrap is <span>coming soon.</span></p>
-        <p class="card-text">Sprints, hurdles, long jump, pole vault, javelin and discus play today. Your event is next in line, and your season’s already waiting:</p>
+        <p class="card-text">Sprints, hurdles, long and triple jump, pole vault, javelin and discus play today. Your event is next in line, and your season’s already waiting:</p>
         <p class="stats">
           <span v-if="season.best"><strong>{{ season.best }}</strong> SB</span>
           <span><strong>{{ season.competitions }}</strong> meets</span>

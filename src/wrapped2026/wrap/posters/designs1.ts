@@ -42,6 +42,13 @@ export function sticker(ctx: CanvasRenderingContext2D, d: PosterData, photo: Pho
 
   const x = 76
   ctx.textAlign = 'left'
+  ctx.save()
+  ctx.fillStyle = '#fff'
+  ctx.shadowColor = 'rgba(0,0,0,0.7)'
+  ctx.shadowBlur = 18
+  fit(ctx, upper(d.name), 64, W - 160, { weight: 900, stretch: 'expanded', spacing: 2 })
+  ctx.fillText(upper(d.name), x, 1090)
+  ctx.restore()
   ctx.fillStyle = NEON
   font(ctx, 30, { weight: 800, stretch: 'expanded', spacing: 7 })
   ctx.fillText(upper(`${d.event} · Season best`), x, 1150)

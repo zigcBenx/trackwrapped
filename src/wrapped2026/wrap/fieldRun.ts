@@ -14,6 +14,8 @@ import type { WrapStats } from './stats'
  * decisive moment (T.cross) and what follows from the player's timing.
  *
  *   Long jump:  the board, a slow-motion flight, sand, and your mark against your rival's line.
+ *   Triple jump: the same runway with the board far back from the pit (13 m, or 11 m below 14.5 m
+ *               jumpers): a hop and a step, each bouncing off the runway, then the jump into the sand.
  *   Pole vault: the pole held high down the runway and lowered in the last strides, the tip dropping
  *               into the box (the camera dips to watch it stick), then it bends and throws you up,
  *               you look down on the bar from above, then fall back onto the mat and watch it.
@@ -89,11 +91,14 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
 } {
   const style: FieldStyle = event.style ?? (event.kind === 'jump' ? 'longJump' : 'javelin')
   const longJump = style === 'longJump'
+  const tripleJump = style === 'tripleJump'
+  /** Runway jumps into the sand */
+  const pitJump = longJump || tripleJump
   const vault = style === 'vault'
   const javelinThrow = style === 'javelin'
   const discusThrow = style === 'discus'
   /** Runway events sit in a narrow strip of stadium; throws need the whole infield */
-  const narrow = longJump || vault
+  const narrow = pitJump || vault
   const LINE = START + event.distance
   const lanes = narrow ? 1 : 3
   const width = lanes * LANE_W
@@ -111,8 +116,14 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
   const delay = 1.6
   const gun = 6.0 + delay
   const cross = gun + event.runTime
-  const flight = longJump ? 1.45 : vault ? 2.1 : discusThrow ? 2.3 : 2.5
+  const flight = longJump ? 1.45 : tripleJump ? 2.4 : vault ? 2.1 : discusThrow ? 2.3 : 2.5
   const land = cross + flight
+  // Triple jump: the hop lands, then the step; the jump flies from there into the pit
+  const hopEnd = cross + 0.72
+  const stepEnd = hopEnd + 0.6
+  const HOP = 0.37
+  const STEP = 0.3
+  const jumpFrom = tripleJump ? stepEnd : cross
   const title = land + 1.2
   // Discus: a few steps to the back of the circle, a turn to face the back, the wind-up, then the spin
   const arrive = gun + 2.2
@@ -140,7 +151,7 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
   }
 
   // ---- Outcome, set by the player's timing before the moment plays
-  const fallback = Number.parseFloat(stats.seasonBest) || (vault ? 4.5 : longJump ? 6.5 : 55)
+  const fallback = Number.parseFloat(stats.seasonBest) || (vault ? 4.5 : longJump ? 6.5 : tripleJump ? 13.5 : 55)
   let outcome: FieldOutcome = { mark: fallback, foul: false, rival: null }
 
   const scene = new THREE.Scene()
@@ -160,30 +171,33 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
     { from: -50, to: LINE + (narrow ? 180 : 160), inner: -standGap, outer: -standGap - 27 },
     { from: -50, to: LINE + (narrow ? 180 : 160), inner: width + standGap, outer: width + standGap + 27 },
   ]
-  const markLabels = longJump ? [6, 7, 8, 9] : javelinThrow ? [40, 50, 60, 70, 80, 90] : discusThrow ? [30, 40, 50, 60, 70] : []
-  const markUnit = longJump ? 1 : 10
-  const PIT_START = LINE + 1
-  const PIT_END = LINE + 10
+  // The triple jump's board: 13 m from the pit for the best, 11 m (or 9 m) for the rest, as meets set it
+  const BOARD_GAP = tripleJump ? (fallback >= 14.5 ? 13 : fallback >= 12 ? 11 : 9) : 1
+  const tripleLabels = Array.from({ length: 5 }, (_, i) => Math.max(BOARD_GAP + 1, Math.floor(fallback) - 2) + i)
+  const markLabels = longJump ? [6, 7, 8, 9] : tripleJump ? tripleLabels : javelinThrow ? [40, 50, 60, 70, 80, 90] : discusThrow ? [30, 40, 50, 60, 70] : []
+  const markUnit = pitJump ? 1 : 10
+  const PIT_START = LINE + BOARD_GAP
+  const PIT_END = PIT_START + 9
   const PIT_HALF_WIDTH = 1.375
 
   const stadium = createStadium(scene, {
     layout,
     lanes,
     lineFrom: START - 14,
-    lineTo: longJump ? PIT_START : vault ? LINE - 1 : discusThrow ? LINE - 3.6 : LINE,
+    lineTo: pitJump ? PIT_START : vault ? LINE - 1 : discusThrow ? LINE - 3.6 : LINE,
     finishS: javelinThrow ? LINE : undefined,
     towers,
     stands,
     labels: markLabels.map((metres) => ({
       text: String(metres),
       s: LINE + metres,
-      d: longJump ? centre + PIT_HALF_WIDTH + 1.3 : centre,
-      size: longJump ? 0.9 : 3.2,
+      d: pitJump ? centre + PIT_HALF_WIDTH + 1.3 : centre,
+      size: pitJump ? 0.9 : 3.2,
     })),
-    pit: longJump ? { board: LINE, start: PIT_START, end: PIT_END, centre, halfWidth: PIT_HALF_WIDTH } : undefined,
+    pit: pitJump ? { board: LINE, start: PIT_START, end: PIT_END, centre, halfWidth: PIT_HALF_WIDTH } : undefined,
     // The vault's runway runs under the mat; the walk to the discus circle stops at the cage
     trackEnd: vault ? LINE + 5 : discusThrow ? LINE - 3.3 : undefined,
-    action: { from: RUN_FROM - 6, to: longJump ? PIT_END : vault ? LINE + 8 : LINE + 90, cameraD: centre },
+    action: { from: RUN_FROM - 6, to: pitJump ? PIT_END : vault ? LINE + 8 : LINE + 90, cameraD: centre },
     gun,
     burst: land,
   })
@@ -269,11 +283,40 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
   if (pole) disposables.push(pole)
 
   // ---- Markers after the landing: your mark and the line to beat
-  const labelWidth = longJump ? [2.2, 2.4] : vault ? [1.7, 2.1] : [4.2, 4.6]
+  const labelWidth = pitJump ? [2.2, 2.4] : vault ? [1.7, 2.1] : [4.2, 4.6]
   const yourLabel = { current: labelSprite(' ', NEON_CSS) }
   const rivalLabel = { current: labelSprite(' ', '#ffffff') }
+
+  // ---- Triple jump: a neon footprint where the hop and the step land, and a word for each phase
+  // beside the runway, lit up the moment you get there
+  const phases: Array<{ at: number; s: () => number; word: ReturnType<typeof labelSprite>; glow: THREE.MeshBasicMaterial | null; foot: THREE.Mesh | null }> = []
+  if (tripleJump) {
+    const print = new THREE.CircleGeometry(0.34, 28)
+    print.rotateX(-Math.PI / 2)
+    disposables.push(print)
+    const list: Array<[string, number, () => number, boolean]> = [
+      ['HOP', hopEnd, () => LINE + outcome.mark * HOP, true],
+      ['STEP', stepEnd, () => LINE + outcome.mark * (HOP + STEP), true],
+      ['JUMP', land, () => PIT_START + 0.6, false],
+    ]
+    for (const [text, at, sOf, footprint] of list) {
+      const word = labelSprite(text, NEON_CSS, 1.25)
+      scene.add(word.sprite)
+      disposables.push(word.material, word.texture)
+      let glow: THREE.MeshBasicMaterial | null = null
+      let foot: THREE.Mesh | null = null
+      if (footprint) {
+        glow = new THREE.MeshBasicMaterial({ color: NEON.clone().multiplyScalar(1.3), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false })
+        foot = new THREE.Mesh(print, glow)
+        scene.add(foot)
+        disposables.push(glow)
+      }
+      phases.push({ at, s: sOf, word, glow, foot })
+    }
+  }
+  const wordScale = new THREE.Vector3(1.25, 1.25 * (160 / 512), 1)
   scene.add(yourLabel.current.sprite, rivalLabel.current.sprite)
-  const rivalLineGeometry = new THREE.PlaneGeometry(longJump ? PIT_HALF_WIDTH * 2 + 0.6 : 8, 0.08)
+  const rivalLineGeometry = new THREE.PlaneGeometry(pitJump ? PIT_HALF_WIDTH * 2 + 0.6 : 8, 0.08)
   rivalLineGeometry.rotateX(-Math.PI / 2)
   const rivalLineMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 1, 1), transparent: true, opacity: 0, depthWrite: false })
   const rivalLine = new THREE.Mesh(rivalLineGeometry, rivalLineMaterial)
@@ -295,7 +338,7 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
 
   // ---- Sand spray (long jump), a burst of turf where the discus lands
   // (and sparks off the box as the pole sticks)
-  const sandCount = longJump || discusThrow ? 600 : vault ? 260 : 0
+  const sandCount = pitJump || discusThrow ? 600 : vault ? 260 : 0
   const sandVelocity = new Float32Array(sandCount * 3)
   const sandSeed = new Float32Array(sandCount)
   for (let i = 0; i < sandCount; i++) {
@@ -394,7 +437,13 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
       const u = (t - gun) / (cross - gun)
       return RUN_FROM + span * (0.3 * u + 0.7 * u * u)
     }
-    if (longJump) {
+    if (tripleJump && t <= land) {
+      const m = outcome.mark
+      if (t <= hopEnd) return LINE + m * HOP * ((t - cross) / (hopEnd - cross))
+      if (t <= stepEnd) return LINE + m * HOP + m * STEP * ((t - hopEnd) / (stepEnd - hopEnd))
+      return LINE + m * (HOP + STEP) + m * (1 - HOP - STEP) * ((t - stepEnd) / (land - stepEnd))
+    }
+    if (pitJump) {
       if (t <= land) return LINE + outcome.mark * ((t - cross) / flight)
       return LINE + outcome.mark + 0.3 * easeOutCubic(progress(t, land, land + 0.45))
     }
@@ -432,6 +481,8 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
       if (t > gun && t < arrive) return 0.22 * Math.sin(Math.PI * progress(t, gun, arrive))
       return spinSpeed(t)
     }
+    // The triple jump keeps its speed through the hop and the step
+    if (tripleJump && t > cross && t < stepEnd + 0.3) return 0.55
     if (t <= gun || t >= cross) return t > cross && t < cross + 0.4 ? 0.4 : 0
     const u = (t - gun) / (cross - gun)
     return clamp01((0.3 + 1.4 * u) / 1.7)
@@ -546,10 +597,10 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
 
     const moment = t > cross ? Math.exp(-(t - cross) * 5) * 2 : 0
     const landed = t > land ? Math.exp(-(t - land) * 2) * 2 : 0
-    if (longJump) {
+    if (pitJump) {
       stadium.ground.uBoardLevel.value = ignite(t, T.lanes + 0.75, 5) * (1 + moment)
       stadium.ground.uPitLevel.value = ignite(t, T.lanes + 0.9, 6)
-      stadium.ground.uMarkFront.value = t < T.lanes + 1.05 ? 0 : Math.min(9, Math.floor((t - T.lanes - 1.05) / 0.07) + 1)
+      stadium.ground.uMarkFront.value = t < T.lanes + 1.05 ? 0 : Math.min(PIT_END - LINE - 1, Math.floor((t - T.lanes - 1.05) / 0.07) + 1)
       stadium.ground.uLand.value.set(LINE + outcome.mark, centre, t - land, 0)
     } else if (javelinThrow || discusThrow) {
       if (javelinThrow) stadium.ground.uFinishLine.value = ignite(t, T.lanes + 0.75, 42) * (0.8 + moment)
@@ -590,21 +641,49 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
       lookY = 1.6
     } else if (!discusThrow && t <= cross) {
       const penultimate = Math.exp(-(((t - (cross - 0.16)) / 0.07) ** 2))
-      y = 1.55 - penultimate * (longJump ? 0.15 : 0.08) + Math.abs(Math.sin((t - gun) * 14)) * speed * 0.05
+      y = 1.55 - penultimate * (pitJump ? 0.15 : 0.08) + Math.abs(Math.sin((t - gun) * 14)) * speed * 0.05
       lookAhead = 30
-      lookY = longJump ? 0.6 : vault ? 1.5 : 1.2
+      lookY = pitJump ? 0.6 : vault ? 1.5 : 1.2
       if (vault) {
         // Eyes down to the box as the pole comes down into it
         const dip = easeInOutCubic(progress(t, cross - 0.34, cross - 0.08))
         lookAhead = lerp(30, 8, dip)
         lookY = lerp(1.5, 0.2, dip)
       }
-    } else if (longJump) {
+    } else if (tripleJump && t < stepEnd) {
+      // The hop and the step: two bounding arcs, eyes on the runway ahead, a jolt at each landing
+      const hop = t < hopEnd
+      const u = hop ? (t - cross) / (hopEnd - cross) : (t - hopEnd) / (stepEnd - hopEnd)
+      y = 1.35 + 4 * (hop ? 0.95 : 0.7) * u * (1 - u)
+      lookAhead = 18
+      // Eyes up at the top of each bound, down to the runway as you come in to land on it
+      lookY = hop
+        ? keyed(u, [
+            [0, 0.6],
+            [0.45, 0.8],
+            [1, -0.2],
+          ])
+        : keyed(u, [
+            [0, -0.2],
+            [0.45, 0.7],
+            [1, 0],
+          ])
+      impact = hop ? 0 : Math.exp(-(t - hopEnd) * 9)
+    } else if (pitJump) {
       if (t < land) {
-        const u = (t - cross) / flight
-        y = lerp(1.3, 0.5, u) + 4 * 1.1 * u * (1 - u)
-        lookAhead = lerp(30, 6, easeInOutCubic(u))
+        const u = (t - jumpFrom) / (land - jumpFrom)
+        y = lerp(tripleJump ? 1.35 : 1.3, 0.5, u) + 4 * 1.1 * u * (1 - u)
+        lookAhead = lerp(tripleJump ? 18 : 30, 6, easeInOutCubic(u))
         lookY = lerp(1.9, -0.6, easeInOutCubic(u))
+        if (tripleJump) {
+          // Off the step: eyes come up from the runway to the pit, then down into the sand
+          impact = Math.exp(-(t - stepEnd) * 9)
+          lookY = keyed(u, [
+            [0, 0],
+            [0.3, 1.1],
+            [1, -0.6],
+          ])
+        }
       } else {
         impact = Math.exp(-(t - land) * 8)
         const rise = easeInOutCubic(progress(t, land + 0.55, land + 1.8))
@@ -630,7 +709,7 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
         lookAhead,
         lookY,
         yaw,
-        focus: longJump && t > land ? { x: lookBack.x, y: 1, z: lookBack.z, weight: progress(t, land + 0.6, land + 1.8) ** 2 } : undefined,
+        focus: pitJump && t > land ? { x: lookBack.x, y: 1, z: lookBack.z, weight: progress(t, land + 0.6, land + 1.8) ** 2 } : undefined,
         fov: baseFov + speed * 14,
       })
     } else if (discusThrow && t < flightStart) {
@@ -652,6 +731,19 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
     stadium.hazeToward(forward.x, forward.z)
     stadium.streaks(t < cross ? speed : speed * 0.4)
 
+    // ---- Triple jump: the footprints and the words
+    for (const phase of phases) {
+      const along = phase.s()
+      const at = layout.at(along, centre)
+      phase.foot?.position.set(at.x, 0.035, at.z)
+      const side = layout.at(along, centre + 1.05)
+      const hit = t > phase.at ? Math.exp(-(t - phase.at) * 5) : 0
+      phase.word.sprite.position.set(side.x, 0.85 + hit * 0.25, side.z)
+      phase.word.sprite.scale.copy(wordScale).multiplyScalar(1 + hit * 0.35)
+      phase.word.material.opacity = progress(t, cross - 0.6, cross - 0.15) * (1 - progress(t, phase.at + 0.1, phase.at + 0.45))
+      if (phase.glow) phase.glow.opacity = t < phase.at ? 0 : 0.3 + hit * 0.9
+    }
+
     // ---- What's in your hands
     if (javelinThrow) updateJavelin(t)
     if (discusRig) updateDiscus(t)
@@ -672,15 +764,15 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
       } else rivalLabel.current.material.opacity = 0
       rivalLineMaterial.opacity = 0
     } else {
-      const where = longJump ? layout.at(LINE + (outcome.foul ? 0 : outcome.mark), centre) : landingPoint(tmp2)
-      yourLabel.current.sprite.position.set(where.x + (longJump ? 0.9 : 2.6), longJump ? 1.25 : 2.6, where.z)
+      const where = pitJump ? layout.at(LINE + (outcome.foul ? 0 : outcome.mark), centre) : landingPoint(tmp2)
+      yourLabel.current.sprite.position.set(where.x + (pitJump ? 0.9 : 2.6), pitJump ? 1.25 : 2.6, where.z)
       yourLabel.current.material.opacity = show
       const rival = outcome.rival
       if (rival) {
         const line = layout.at(LINE + rival.mark, centre)
         rivalLine.position.set(line.x, 0.03, line.z)
         rivalLineMaterial.opacity = showRival * 0.9
-        rivalLabel.current.sprite.position.set(line.x - (longJump ? 0.9 : 2.8), longJump ? 0.85 : 1.4, line.z)
+        rivalLabel.current.sprite.position.set(line.x - (pitJump ? 0.9 : 2.8), pitJump ? 0.85 : 1.4, line.z)
         rivalLabel.current.material.opacity = showRival
       } else {
         rivalLineMaterial.opacity = 0
@@ -935,7 +1027,7 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
     },
     setOutcome(next: FieldOutcome) {
       outcome = next
-      const spot = vault ? boxPoint : longJump ? layout.at(LINE + next.mark + 1.1, centre) : landingPoint(tmp)
+      const spot = vault ? boxPoint : pitJump ? layout.at(LINE + next.mark + 1.1, centre) : landingPoint(tmp)
       sandUniforms.uOrigin.value.set(spot.x, 0.05, spot.z)
       relabel()
     },

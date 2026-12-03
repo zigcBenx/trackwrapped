@@ -7,6 +7,8 @@ import { createStadiumAudio } from '../wrap/audio'
 import { reactionTier, WORLD_CLASS_REACTION, type WrapStats } from '../wrap/stats'
 import { cardBlob, renderCard, shareCard, shareCards, type CardKind } from '../wrap/shareCards'
 import { ensurePosterFonts, loadPhoto, POSTERS, posterData, renderPoster, type Photo } from '../wrap/posters'
+import { chosenSong, songInfo } from '../wrap/song'
+import type { Song } from '../wrap/posters/kit'
 import { SEASON } from '../config/season'
 import { ensureFonts } from '../wrap/draw'
 import { createPhotoFinish } from '../wrap/photoFinish'
@@ -79,6 +81,8 @@ const proOpened = ref(false)
 const photoError = ref('')
 /** The final stadium frame: the posters' backdrop until a photo is added */
 let shareBackground: HTMLCanvasElement | null = null
+/** The walk-out song for its card, looked up when the cards are dealt (null: no song, no card) */
+let song: Song | null = null
 /** How many cards are being printed; they appear one by one */
 const cardsTotal = ref(0)
 const printing = computed(() => cards.value.length < cardsTotal.value)
@@ -286,7 +290,7 @@ const reactionReveal = computed(() => {
 function judgeField(tapTime: number) {
   if (!wrap || !rules) return
   const T = wrap.race.timeline
-  const sb = Number.parseFloat(props.stats.seasonBest) || (event.style === 'vault' ? 4.5 : kind === 'jump' ? 6.5 : 55)
+  const sb = Number.parseFloat(props.stats.seasonBest) || (event.style === 'vault' ? 4.5 : event.style === 'tripleJump' ? 13.5 : kind === 'jump' ? 6.5 : 55)
   const scale = rules.scale
   const error = Number.isFinite(tapTime) ? tapTime - T.cross : Infinity
   let grade: string
@@ -431,8 +435,9 @@ interface CardJob {
 
 /** The photo posters, numbered so testers can vote for them (`featured`: only the pro set, or only the rest) */
 function posterJobs(featured?: boolean): CardJob[] {
-  const data = posterData(props.stats, reaction.value)
+  const data = { ...posterData(props.stats, reaction.value), song }
   return POSTERS.filter((design) => featured === undefined || Boolean(design.featured) === featured)
+    .filter((design) => song || design.name !== 'Walk-out song')
     .sort((a, b) => (a.featured ?? 99) - (b.featured ?? 99))
     .map((design) => ({
     kind: `poster-${design.no}`,
@@ -457,8 +462,9 @@ async function startShare() {
   printPhoto()
   // The backdrop for every card: your mark, without your rival's (they get one card of their own)
   wrap?.hideRival()
-  const background = await player.snapshot()
+  const [background, found] = await Promise.all([player.snapshot(), songInfo(chosenSong())])
   shareBackground = background
+  song = found
   const input = { stats: props.stats, reaction: reaction.value, background, photo: photoCanvas, skill }
   const moment = rules?.moment ?? 'Photo finish'
   const kinds: Array<[CardKind, string]> = [
@@ -850,7 +856,7 @@ onBeforeUnmount(() => {
       :kind="kind"
       :rule="rules?.rule"
       :request-camera="requestCamera"
-      @song="(uri) => spotify?.choose(uri)"
+      @song="(uri) => (spotify?.choose(uri), void songInfo(uri))"
       @start="enterStadium"
     />
 
