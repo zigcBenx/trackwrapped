@@ -16,6 +16,7 @@ import {
   grain,
   mono,
   count,
+  note,
   roundRect,
   shade,
   upper,
@@ -29,6 +30,21 @@ import {
  */
 
 /** 01: the photo is the post, the stats a small transparent sticker (Strava-style) */
+/** The walk-out song as a dark pill, right-aligned at x, centred on y */
+function songPill(ctx: CanvasRenderingContext2D, title: string, x: number, y: number) {
+  const text = upper(title)
+  fit(ctx, text, 26, 420, { weight: 800, stretch: 'expanded', spacing: 3 })
+  const w = ctx.measureText(text).width + 96
+  ctx.fillStyle = 'rgba(0,0,0,0.6)'
+  roundRect(ctx, x - w, y - 30, w, 60, 30)
+  ctx.fill()
+  ctx.fillStyle = NEON
+  note(ctx, x - w + 24, y + 13, 26)
+  ctx.fillStyle = '#fff'
+  ctx.textAlign = 'right'
+  ctx.fillText(text, x - 26, y + 10)
+}
+
 export function sticker(ctx: CanvasRenderingContext2D, d: PosterData, photo: Photo) {
   drawCover(ctx, photo, 0, 0, W, H)
   shade(ctx, [
@@ -39,6 +55,7 @@ export function sticker(ctx: CanvasRenderingContext2D, d: PosterData, photo: Pho
     [1, 0.85],
   ])
   brand(ctx, 70, SAFE_TOP + 50, 39)
+  if (d.song) songPill(ctx, d.song.title, W - 70, SAFE_TOP + 30)
 
   const x = 76
   ctx.textAlign = 'left'

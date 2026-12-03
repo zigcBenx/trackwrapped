@@ -496,6 +496,7 @@ export function moviePoster(ctx: CanvasRenderingContext2D, d: PosterData, photo:
     `TRACKWRAPPED PICTURES PRESENTS A ${upper(d.last)} PRODUCTION`,
     `${upper(d.name)} "SEASON BEST" WITH ${/vault|high jump/i.test(d.event) ? 'THE BAR' : d.field ? 'THE TAPE MEASURE' : 'THE CLOCK'} AS ITSELF`,
     `FILMED ON LOCATION IN ${upper(d.cityNames.slice(0, 4).join(', ') || d.country)} · ${d.opponents} RIVALS · ${upper(d.event)} · RATED ${d.wins ? 'W' : 'PB'}`,
+    ...(d.song ? [`ORIGINAL SOUNDTRACK "${upper(d.song.title)}"${d.song.artist && !/^(playlist|album|artist|podcast)$/i.test(d.song.artist) ? ` BY ${upper(d.song.artist)}` : ''}`] : []),
   ]
   ctx.fillStyle = 'rgba(255,255,255,0.8)'
   ctx.save()

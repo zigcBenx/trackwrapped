@@ -9,7 +9,9 @@
  * and the poses keep the head towards the camera. (A vision model judging "same person?" afterwards was
  * tried and dropped: it passed strangers and failed true likenesses.) The model was picked side by side
  * on real photos: gpt-image-2.6-flare kept faces as well as gpt-image-2 (better than Gemini's image
- * models, which slimmed and sharpened them) in about 7 s a shot instead of 24. When it isn't, every style switches to a version where the face can't be seen: we'd rather
+ * models, which slimmed and sharpened them) in about 7 s a shot instead of 24.
+ * The shots are wide (the athlete small in a big stadium, to sit behind the cards' text): telling the
+ * model the face mattered most made every shot a headshot. High quality keeps those small faces true. When it isn't, every style switches to a version where the face can't be seen: we'd rather
  * show the back of your head than invent a face that isn't yours.
  */
 
@@ -18,27 +20,38 @@ export const MODEL = 'openai/gpt-image-2.6-flare'
 export const INSPECT_MODEL = 'google/gemini-3.5-flash'
 
 /**
- * Each style, as the scene to stage the athlete in: with the face shown, and without. The face versions
- * keep the head turned towards the camera with a calm or determined look, close to how faces are in
- * most photos: a roaring mouth or a bowed head is where a face drifts away from the person's own.
+ * Each style, as the scene to stage the athlete in: with the face shown, and without. Every one is a
+ * wide shot, the whole athlete small in a big floodlit stadium, because that's what fits behind the
+ * cards (a headshot leaves nowhere for the text). "Focus" is their own event's start: the blocks, the
+ * runway, the circle. Expressions follow the moment; the face's features never change.
  */
 const STYLES = {
   floodlights: {
-    face: 'Standing on the track under the stadium floodlights, body turned slightly away, head turned back over the shoulder towards the camera with a calm, confident look, haze in the air, dramatic rim light on the shoulders.',
-    faceless: 'Seen from directly behind, standing on the track and looking up at the stadium floodlights so only the back of the head shows, haze in the air, dramatic rim light on the shoulders.',
+    face: () => 'Standing alone in a lane on the track, body turned three-quarters, head turned towards the camera with a calm, confident look, the huge stadium behind them blazing with floodlights, haze and light rays in the air.',
+    faceless: () => 'Seen from directly behind, standing alone in a lane on the track and looking up at the blazing stadium floodlights so only the back of the head shows, haze and light rays in the air.',
   },
   victory: {
-    face: 'Just crossed the finish line, fists clenched in celebration, looking straight into the camera with a proud, fierce look, mouth closed, sweat on the skin, the crowd and floodlights blurred behind.',
-    faceless: 'Seen from behind just after crossing the finish line, arms raised wide in victory towards the roaring crowd and the floodlights, sweat on the shoulders, low camera angle.',
+    face: () => 'Just crossed the finish line and celebrating, both arms raised high, chest out, a fierce proud look towards the camera, the packed stands and floodlights roaring behind them, confetti of light in the haze.',
+    faceless: () => 'Seen from behind just after crossing the finish line, both arms raised wide towards the roaring packed stands and the floodlights.',
   },
   focus: {
-    face: 'Facing the camera, hands on hips, catching their breath after a race, a plain paper race bib with a number pinned to the front, an intense focused look straight into the lens, floodlights flaring in the haze behind.',
-    faceless: 'From directly behind, hands on hips catching their breath after a race, head turned away towards the track, a plain paper race bib with a number pinned to the back, floodlights flaring in the haze.',
+    face: (athlete) => `${startOf(athlete)}, face towards the camera with intense focus, low camera angle, the empty lanes and the floodlit stadium stretching out behind them.`,
+    faceless: (athlete) => `${startOf(athlete)}, seen from behind, the empty lanes and the floodlit stadium stretching out ahead of them.`,
   },
   reset: {
-    face: 'A close portrait from the chest up in a quiet moment before the race, looking just past the camera with a calm, focused expression, lit from the side and behind by a single floodlight, the empty stands dark behind them.',
-    faceless: 'A backlit silhouette in a quiet moment before the race, head bowed, lit only from behind by a single blinding floodlight so the face is completely in black shadow, the empty stands dark behind them.',
+    face: () => 'Walking out of the tunnel onto the track before the final, seen from the front, spikes in one hand, a calm focused look, the stands dark and the floodlights flaring behind them, smoke drifting across the track.',
+    faceless: () => 'A silhouette walking out onto the track before the final, lit only from behind by blinding floodlights so the face is in black shadow, smoke drifting across the track.',
   },
+}
+
+/** Their own event's moment before it all starts */
+function startOf(athlete) {
+  if (athlete === 'sprinter' || athlete === 'hurdler') return 'Crouched in the starting blocks in the set position, hips up, ready to go'
+  if (athlete === 'middle-distance runner') return 'On the start line, leaning into a standing start'
+  if (athlete === 'pole vaulter') return 'At the top of the runway holding the pole, about to start the run-up'
+  if (athlete === 'jumper') return 'At the top of the runway, rocking forward before the run-up, eyes on the board'
+  if (athlete === 'thrower') return 'In the throwing circle, wound up and ready to throw'
+  return 'On the start line, ready to go'
 }
 
 export const STYLE_NAMES = Object.keys(STYLES)
@@ -63,11 +76,14 @@ export function promptFor(style, discipline, faceless = false) {
   return [
     faceless
       ? `A photograph of the person in the reference image as an elite ${athlete} in a big athletics stadium at night. Keep their build, skin tone, hair colour and hairstyle. Their face is never visible in this photo: it is turned away from the camera or lost in deep shadow, and no facial features can be seen.`
-      : `A real photograph of the exact person in the reference images, as an elite ${athlete} in a big athletics stadium at night. The first reference shows the person; the second is a close-up of the same person's face. Their face is the most important thing in this image and must be identical to the reference, as if it were the same photo of them: the same face shape and proportions, eyes and eye shape, eyebrows, nose, lips, jaw and chin, ears, hairline, skin tone, skin texture, freckles, moles and marks, hair colour and hairstyle, and any facial hair. Keep their real age and their real body build. Do not beautify, idealise, slim, add muscle, sharpen the jaw, de-age or otherwise change them; someone who knows them must recognise them instantly.`,
-    STYLES[style][faceless ? 'faceless' : 'face'],
+      : `A real photograph of the exact person in the reference images, as an elite ${athlete} in a big athletics stadium at night. The first reference shows the person; the second is a close-up of the same person's face. Keep their identity exactly: the same face shape and proportions, eyes, eyebrows, nose, lips, jaw and chin, ears, hairline, skin tone and marks, hair colour and hairstyle, any facial hair, their real age and their real body build. Do not beautify, idealise, slim, add muscle, sharpen the jaw or de-age them. Their expression follows the moment; their features never change.`,
+    STYLES[style][faceless ? 'faceless' : 'face'](athlete),
     'They wear a plain black athletics singlet with no logos.',
     'Cinematic sports photography on a full-frame camera, deep shadows, a dark moody colour grade with a faint green tint, photorealistic.',
-    'Vertical portrait composition with dark empty space at the top of the frame.',
+    style === 'focus'
+      ? 'A medium-wide shot, close enough to see the face clearly: the athlete in the middle of the picture taking up about two thirds of the frame height, surrounded by the dramatic stadium. Plenty of dark sky and floodlit stands above them.'
+      : 'A wide shot from far away: the whole body is in frame from head to feet, in the middle of the picture, taking up only about half of the frame height, surrounded by the dramatic stadium. Not a close-up or a portrait. Plenty of dark sky and stands above them and track below them.',
+    'Vertical composition.',
     'No text, no logos, no watermarks.',
   ].join(' ')
 }
@@ -144,7 +160,9 @@ export async function generate({ photo, face, style, discipline }, apiKey) {
       prompt: promptFor(style, discipline, !face),
       input_references: [photo, ...(face ? [face] : [])].map((url) => ({ type: 'image_url', image_url: { url } })),
       aspect_ratio: '9:16',
-      quality: 'medium',
+      // High: small faces in wide shots come out much closer to the person (and on flare it costs
+      // about $0.041 a shot against $0.036, just as fast)
+      quality: 'high',
       output_format: 'jpeg',
       output_compression: 85,
       n: 1,

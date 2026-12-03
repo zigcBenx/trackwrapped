@@ -100,6 +100,7 @@ export function receipt(ctx: CanvasRenderingContext2D, d: PosterData, photo: Pho
   if (!d.field) row('4TH PLACES', d.fourths ? `${d.fourths} (ouch)` : '0')
   row(d.countries > 1 ? 'COUNTRIES' : 'CITIES', String(d.countries > 1 ? d.countries : d.cities))
   row('RIVALS FACED', String(d.opponents))
+  if (d.song) row('WALK-OUT', upper(d.song.title).length > 20 ? `${upper(d.song.title).slice(0, 19)}…` : upper(d.song.title))
   if (d.avgWind !== null && !d.field) row('AVG WIND', `${windText(d.avgWind)} m/s`)
   ctx.font = `400 24px ${MONO}`
   dash()

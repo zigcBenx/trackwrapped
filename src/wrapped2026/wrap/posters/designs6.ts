@@ -215,7 +215,7 @@ export function theGrind(ctx: CanvasRenderingContext2D, d: PosterData, photo: Ph
   const lines: Array<[string, string]> = [
     ['busiest_month', d.perMonth[busiest] ? `${MONTH_NAMES[busiest]!.toLowerCase()} (${d.perMonth[busiest]})` : '-'],
     [d.field ? 'competitions' : 'races', String(d.races)],
-    ['longest_break', gap ? `${gap} days` : '-'],
+    d.song ? ['now_playing', d.song.title.toLowerCase().slice(0, 30)] : ['longest_break', gap ? `${gap} days` : '-'],
     ['season_best', d.sbUnit],
   ]
   ctx.textAlign = 'left'
@@ -418,8 +418,9 @@ export function filmStill(ctx: CanvasRenderingContext2D, d: PosterData, photo: P
     [d.sbPlace ? 'FINISHED' : 'SEASON', d.sbPlace ? upper(ordinal(d.sbPlace)) : `${d.races} ${upper(d.racesWord)}`],
   ]
   if (d.sbWind !== null && !d.field) credits.push(['WIND', `${windText(d.sbWind)} M/S`])
+  if (d.song) credits.splice(3, 0, ['SOUNDTRACK', upper(d.song.title)])
   let y = fy + fh + 66
-  for (const [role, who] of credits.slice(0, 4)) {
+  for (const [role, who] of credits.slice(0, d.song ? 5 : 4)) {
     if (!who) continue
     ctx.textAlign = 'right'
     ctx.fillStyle = 'rgba(255,255,255,0.5)'

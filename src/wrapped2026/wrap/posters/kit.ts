@@ -408,6 +408,32 @@ export function barcode(ctx: CanvasRenderingContext2D, text: string, x: number, 
 
 export const upper = (text: string) => text.toLocaleUpperCase()
 
+/** A music note, drawn (fonts don't all have ♫), sitting on the baseline at x, `size` tall */
+export function note(ctx: CanvasRenderingContext2D, x: number, y: number, size: number) {
+  const r = size * 0.2
+  const stem = size * 0.06
+  ctx.save()
+  for (const [hx, hy] of [
+    [x + r, y - r],
+    [x + size * 0.62 + r, y - r - size * 0.12],
+  ] as const) {
+    ctx.beginPath()
+    ctx.ellipse(hx, hy, r * 1.15, r * 0.85, -0.35, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillRect(hx + r - stem, hy - size * 0.82, stem, size * 0.82)
+  }
+  // The beam joining the two stems
+  ctx.beginPath()
+  ctx.moveTo(x + 2 * r - stem, y - r - size * 0.82)
+  ctx.lineTo(x + size * 0.62 + 2 * r, y - r - size * 0.12 - size * 0.82)
+  ctx.lineTo(x + size * 0.62 + 2 * r, y - r - size * 0.12 - size * 0.6)
+  ctx.lineTo(x + 2 * r - stem, y - r - size * 0.6)
+  ctx.closePath()
+  ctx.fill()
+  ctx.restore()
+  return size * 0.62 + 2 * r
+}
+
 /** "Žiga BENKO" as it's written in a sentence: "Žiga Benko" (World Athletics writes surnames in capitals) */
 export function properName(name: string) {
   return name

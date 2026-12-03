@@ -1,5 +1,5 @@
 import { drawLogo } from '../../brand/logo'
-import { H, NEON, SITE, W, dateShort, drawCover, fit, font, grain, mono, roundRect, upper, type PosterData, type Photo } from './kit'
+import { H, NEON, SITE, W, dateShort, drawCover, fit, font, grain, mono, note, roundRect, upper, type PosterData, type Photo } from './kit'
 
 /*
  * 21 Track your year · 22 Track Wrapped · 23 In numbers
@@ -288,8 +288,17 @@ export function trackYourYear(ctx: CanvasRenderingContext2D, d: PosterData, phot
   drawLogo(ctx, 80, 212, 54, { plate: false })
   ctx.textAlign = 'right'
   ctx.fillStyle = 'rgba(255,255,255,0.85)'
-  sport(ctx, 26, 500, false, 8)
-  ctx.fillText(`YOUR ${d.year} SEASON`, W - 80, 222)
+  if (d.song) {
+    // The walk-out song in the corner, with a note before it
+    const title = upper(d.song.title)
+    ctx.fillStyle = NEON
+    fit(ctx, title, 26, 440, { family: SPORT, weight: 700, italic: true, spacing: 6 })
+    ctx.fillText(title, W - 80, 222)
+    note(ctx, W - 80 - ctx.measureText(title).width - 44, 224, 32)
+  } else {
+    sport(ctx, 26, 500, false, 8)
+    ctx.fillText(`YOUR ${d.year} SEASON`, W - 80, 222)
+  }
 
   const x = 84
   ctx.textAlign = 'left'
