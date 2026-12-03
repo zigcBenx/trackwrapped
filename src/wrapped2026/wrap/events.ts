@@ -114,12 +114,8 @@ export interface FieldRules {
   none: string
   /** Too late: a foul (or, in the vault, the bar comes down) */
   late: string
-  lateTier: string
   /** Too early */
   early: string
-  earlyTier: (lost: number) => string
-  /** The skill card's dare */
-  dare: string
   /** Mark gained for a perfect and a good tap, your rival's edge over your SB, and what an early tap costs */
   scale: { perfect: number; good: number; edge: number; rate: number; max: number }
   /** Where a foul still lands, as a fraction of the SB (the vault: the bar you knocked) */
@@ -148,10 +144,7 @@ export const FIELD_RULES: Record<FieldStyle, FieldRules> = {
     word: 'takeoff',
     none: 'No jump',
     late: 'Over the board',
-    lateTier: 'FOUL',
     early: 'Took off early',
-    earlyTier: (lost) => `${Math.round(lost * 100)} CM EARLY`,
-    dare: 'Can you hit the board?',
     scale: { perfect: 0.06, good: 0.04, edge: 0.03, rate: 3, max: 0.8 },
     foulMark: 0.92,
     rule: {
@@ -175,10 +168,7 @@ export const FIELD_RULES: Record<FieldStyle, FieldRules> = {
     word: 'takeoff',
     none: 'No jump',
     late: 'Over the board',
-    lateTier: 'FOUL',
     early: 'Took off early',
-    earlyTier: (lost) => `${Math.round(lost * 100)} CM EARLY`,
-    dare: 'Can you hit the board?',
     scale: { perfect: 0.1, good: 0.06, edge: 0.05, rate: 5, max: 1.4 },
     foulMark: 0.92,
     rule: {
@@ -202,10 +192,7 @@ export const FIELD_RULES: Record<FieldStyle, FieldRules> = {
     word: 'plant',
     none: 'No vault',
     late: 'Planted late',
-    lateTier: 'BAR DOWN',
     early: 'Planted early',
-    earlyTier: (lost) => `${Math.round(lost * 100)} CM LOWER`,
-    dare: 'Can you plant it?',
     scale: { perfect: 0.1, good: 0.05, edge: 0.03, rate: 1.6, max: 0.6 },
     foulMark: 1,
     step: 0.05,
@@ -230,10 +217,7 @@ export const FIELD_RULES: Record<FieldStyle, FieldRules> = {
     word: 'release',
     none: 'No throw',
     late: 'Over the line',
-    lateTier: 'FOUL',
     early: 'Released early',
-    earlyTier: () => 'TOO EARLY',
-    dare: 'Can you nail the release?',
     scale: { perfect: 0.8, good: 0.5, edge: 0.3, rate: 40, max: 15 },
     foulMark: 0.88,
     rule: {
@@ -257,10 +241,7 @@ export const FIELD_RULES: Record<FieldStyle, FieldRules> = {
     word: 'release',
     none: 'No throw',
     late: 'Out of the sector',
-    lateTier: 'FOUL',
     early: 'Released early',
-    earlyTier: () => 'TOO EARLY',
-    dare: 'Can you nail the release?',
     scale: { perfect: 1.2, good: 0.7, edge: 0.4, rate: 30, max: 10 },
     foulMark: 0.88,
     rule: {

@@ -1,13 +1,10 @@
-import { FONT } from '../draw'
 import { drawLogo } from '../../brand/logo'
 import {
   H,
   NEON,
   SAFE_BOTTOM,
   SAFE_TOP,
-  SERIF,
   W,
-  barcode,
   brand,
   dateShort,
   drawCover,
@@ -130,81 +127,6 @@ export function giantNumber(ctx: CanvasRenderingContext2D, d: PosterData, photo:
   font(ctx, 26, { weight: 700, spacing: 6 })
   ctx.fillStyle = 'rgba(255,255,255,0.75)'
   ctx.fillText(upper(`${d.event} · ${d.country} · ${d.year}`), 70, 1570)
-}
-
-/** 03: a magazine cover. Masthead, cover lines, barcode */
-export function cover(ctx: CanvasRenderingContext2D, d: PosterData, photo: Photo) {
-  drawCover(ctx, photo, 0, 0, W, H, 0.3)
-  shade(ctx, [
-    [0, 0.7],
-    [0.28, 0.05],
-    [0.6, 0.05],
-    [1, 0.8],
-  ])
-  ctx.textAlign = 'center'
-  ctx.fillStyle = '#fff'
-  font(ctx, 24, { weight: 700, spacing: 8 })
-  ctx.fillText(`THE SEASON ISSUE  ·  ${d.year}  ·  Nº ${String(d.races).padStart(2, '0')}`, W / 2, SAFE_TOP + 40)
-  // Masthead: the wordmark set in a fashion serif, edge to edge
-  fit(ctx, 'TrackWrapped', 230, W - 80, { family: SERIF, weight: 400, spacing: -6 })
-  ctx.fillText('TrackWrapped', W / 2, SAFE_TOP + 230)
-
-  ctx.textAlign = 'left'
-  const x = 64
-  // The lead: the number
-  ctx.fillStyle = NEON
-  font(ctx, 150, { weight: 900, stretch: 'condensed', spacing: -4 })
-  ctx.fillText(d.sb, x, 760)
-  ctx.fillStyle = '#fff'
-  font(ctx, 40, { family: SERIF, weight: 400, italic: true })
-  ctx.fillText(`The ${d.sb} issue`, x, 815)
-
-  const lines: Array<[string, string]> = []
-  lines.push([`${d.meets} MEETS`, d.countries > 1 ? `${d.countries} countries, one suitcase` : `${d.cities} ${d.cities === 1 ? 'city' : 'cities'}, zero excuses`])
-  const roast = d.roasts.find((r) => r.label && r.quip)
-  if (roast) lines.push([upper(`${roast.value} · ${roast.label}`), roast.quip])
-  let y = 900
-  for (const [head, sub] of lines.slice(0, 3)) {
-    ctx.fillStyle = '#fff'
-    fit(ctx, head, 54, 470, { weight: 900, stretch: 'condensed' })
-    ctx.fillText(head, x, y)
-    ctx.fillStyle = 'rgba(255,255,255,0.85)'
-    font(ctx, 28, { family: SERIF, weight: 400, italic: true })
-    wrapLeft(ctx, sub, x, y + 40, 440, 32, 2)
-    y += 150
-  }
-
-  // The name, big, and the barcode in the corner
-  ctx.fillStyle = '#fff'
-  fit(ctx, d.name, 120, W - 330, { family: SERIF, weight: 400, italic: true })
-  ctx.fillText(d.name, x, 1460)
-  font(ctx, 26, { weight: 700, spacing: 6 })
-  ctx.fillStyle = NEON
-  ctx.fillText(upper(`${d.event} · ${d.country}`), x, 1510)
-  ctx.fillStyle = '#fff'
-  ctx.fillRect(W - 250, 1440, 186, 110)
-  barcode(ctx, d.name, W - 238, 1452, 162, 66)
-  ctx.fillStyle = '#000'
-  font(ctx, 16, { family: FONT, weight: 700, spacing: 2 })
-  ctx.textAlign = 'center'
-  ctx.fillText(`${d.year} · TRACKWRAPPED`, W - 157, 1538)
-}
-
-function wrapLeft(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, maxWidth: number, lineHeight: number, maxLines = 3) {
-  const words = text.split(' ')
-  let line = ''
-  let lines = 0
-  for (const word of words) {
-    const next = line ? `${line} ${word}` : word
-    if (ctx.measureText(next).width > maxWidth && line) {
-      ctx.fillText(line, x, y)
-      y += lineHeight
-      line = word
-      if (++lines >= maxLines - 1) break
-    } else line = next
-  }
-  if (line) ctx.fillText(line, x, y)
-  return y + lineHeight
 }
 
 /** Cheap blur that works everywhere (canvas filters don't on Safari): down, then up */

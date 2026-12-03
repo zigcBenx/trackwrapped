@@ -5,7 +5,7 @@ import { clamp01, easeOutCubic, easeOutExpo, fadeWindow, lerp, progress } from '
 import { createSprintWrap, type SprintWrap } from '../wrap/sprintWrap'
 import { createStadiumAudio } from '../wrap/audio'
 import { reactionTier, WORLD_CLASS_REACTION, type WrapStats } from '../wrap/stats'
-import { cardBlob, renderCard, shareCard, shareCards, type CardKind } from '../wrap/shareCards'
+import { cardBlob, renderTourCard, shareCard, shareCards } from '../wrap/shareCards'
 import { ensurePosterFonts, loadPhoto, POSTERS, posterData, renderPoster, type Photo } from '../wrap/posters'
 import { chosenSong, songInfo } from '../wrap/song'
 import type { Song } from '../wrap/posters/kit'
@@ -126,7 +126,6 @@ const audio = createStadiumAudio()
 const photo = createPhotoFinish()
 /** The photo-finish print, once captured */
 const photoUrl = ref<string | null>(null)
-let photoCanvas: HTMLCanvasElement | null = null
 let wrap: SprintWrap | null = null
 let player: IntroPlayer | null = null
 let lastT = 0
@@ -166,8 +165,6 @@ const label = event.title
 const titleSize = `min(${Math.min(24, 86 / (label.length * 0.8)).toFixed(1)}vw, 14vh, 10rem)`
 /** Runs: "On your marks" / "Set". The runway: "On the runway" / "Ready" */
 const callTexts = rules ? rules.calls : ['On your marks', 'Set']
-/** The skill card for jumps and throws: how the takeoff or release went */
-let skill: { label: string; value: string; tier: string } | null = null
 let clapTimer = 0
 
 const vibrate = (pattern: number | number[]) => navigator.vibrate?.(pattern)
@@ -307,30 +304,24 @@ function judgeField(tapTime: number) {
   const scale = rules.scale
   const error = Number.isFinite(tapTime) ? tapTime - T.cross : Infinity
   let grade: string
-  let tier: string
   let mark = sb
   let foul = false
   if (!Number.isFinite(error)) {
     grade = rules.none
-    tier = rules.none.toUpperCase()
     foul = true
   } else if (error > 0.05) {
     grade = rules.late
-    tier = rules.lateTier
     foul = true
   } else if (error >= -0.05) {
     grade = `Perfect ${rules.word}`
-    tier = 'PERFECT'
     mark = sb + scale.perfect
   } else if (error >= -0.12) {
     grade = `Good ${rules.word}`
-    tier = 'GOOD'
     mark = sb + scale.good
   } else {
     const lost = Math.min(scale.max, (Math.abs(error) - 0.05) * scale.rate)
     mark = sb - lost
     grade = rules.early
-    tier = rules.earlyTier(lost)
   }
   // Bars go up in steps
   if (rules.step) mark = Math.round(mark / rules.step) * rules.step
@@ -345,7 +336,6 @@ function judgeField(tapTime: number) {
     title: foul ? 'Red flag' : nemesis ? (won ? 'Rematch won' : 'So close') : won ? 'New season best' : 'Your SB holds',
     detail: foul ? `${grade} · foul` : `${grade} · ${mark.toFixed(2)} m`,
   }
-  skill = { label: `My ${rules.word}`, value: tier, tier: grade }
   return { foul, mark, won }
 }
 
@@ -358,8 +348,7 @@ function printPhoto() {
   if (!pendingPhoto) return
   const job = pendingPhoto
   pendingPhoto = null
-  photoCanvas = job()
-  showPhoto(photoCanvas)
+  showPhoto(job())
 }
 
 /** The photo-finish print on the result: encoded off the main thread, so the moment doesn't stall */
@@ -479,19 +468,10 @@ async function startShare() {
   const [background, found] = await Promise.all([player.snapshot(), songInfo(chosenSong())])
   shareBackground = background
   song = found
-  const input = { stats: props.stats, reaction: reaction.value, background, photo: photoCanvas, skill }
-  const moment = rules?.moment ?? 'Photo finish'
-  const kinds: Array<[CardKind, string]> = [
-    ...(photoCanvas ? ([['photofinish', moment]] as Array<[CardKind, string]>) : []),
-    ['seconds', 'Your season'],
-    ['tour', 'The tour'],
-    ['nemesis', props.stats.nemesis ? 'Nemesis' : 'The field'],
-    ['reaction', kind === 'run' ? 'Reaction' : moment],
-    ['archetype', 'Athlete type'],
-  ]
   await ensurePosterFonts()
-  // The pro set leads the deck, then the classic cards, then the rest of the posters
-  const jobs: CardJob[] = [...posterJobs(true), ...kinds.map(([kind, name]) => ({ kind, label: name, render: () => renderCard(kind, input) })), ...posterJobs(false)]
+  // The pro set leads the deck, then the tour shirt, then the rest of the posters
+  const tour: CardJob = { kind: 'tour', label: 'The tour', render: () => renderTourCard(props.stats, background) }
+  const jobs: CardJob[] = [...posterJobs(true), tour, ...posterJobs(false)]
   cardsTotal.value = jobs.length
   cards.value = []
   activeCard.value = 0

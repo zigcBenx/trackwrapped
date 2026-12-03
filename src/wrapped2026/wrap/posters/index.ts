@@ -1,7 +1,6 @@
-import { bib, cover, giantNumber, sticker, tradingCard } from './designs1'
-import { cautionTape, polaroid, receipt, resultsBoard, swiss } from './designs2'
-import { chrome, duo, fightNight, grit, neon } from './designs3'
-import { moviePoster, passport, progression, stadiumClock, tarot } from './designs4'
+import { bib, giantNumber, sticker, tradingCard } from './designs1'
+import { polaroid, resultsBoard } from './designs2'
+import { passport } from './designs4'
 import { inNumbers, trackWrapped, trackYourYear } from './designs5'
 import { filmStill, glowUp, hotTakes, theGrind, topFive } from './designs6'
 import { headliner } from './designs7'
@@ -11,8 +10,9 @@ import { H, W, type PosterData, type Photo } from './kit'
 export { ensurePosterFonts, loadPhoto, posterData, type PosterData, type Photo } from './kit'
 
 /*
- * The photo posters: twenty looks for the same season, each over the athlete's own photo (or the
- * stadium when they haven't added one). Numbered so testers can vote: "07 and 13".
+ * The photo posters: the looks for the same season, each over the athlete's own photo (or the
+ * stadium when they haven't added one). Numbered so testers can vote: "07 and 24". The numbers stay
+ * put when a design is retired, so old votes still point at the right one.
  */
 
 export interface PosterDesign {
@@ -24,43 +24,30 @@ export interface PosterDesign {
   featured?: number
 }
 
-const list: Array<[string, PosterDesign['draw']]> = [
-  ['Sticker', sticker],
-  ['Giant number', giantNumber],
-  ['Magazine cover', cover],
-  ['Trading card', tradingCard],
-  ['Race bib', bib],
-  ['Receipt', receipt],
-  ['Results board', resultsBoard],
-  ['Polaroid', polaroid],
-  ['Swiss', swiss],
-  ['Caution tape', cautionTape],
-  ['Neon', neon],
-  ['Chrome', chrome],
-  ['90s grit', grit],
-  ['Duotone', duo],
-  ['Fight night', fightNight],
-  ['Progression', progression],
-  ['Passport', passport],
-  ['Tarot', tarot],
-  ['Stadium clock', stadiumClock],
-  ['Movie poster', moviePoster],
-  ['Track your year', trackYourYear],
-  ['Track Wrapped', trackWrapped],
-  ['In numbers', inNumbers],
-  ['Top five', topFive],
-  ['The grind', theGrind],
-  ['Glow up', glowUp],
-  ['Film still', filmStill],
-  ['Hot takes', hotTakes],
-  ['Headliner', headliner],
-  ['Walk-out song', walkOut],
+const list: Array<[string, string, PosterDesign['draw']]> = [
+  ['01', 'Sticker', sticker],
+  ['02', 'Giant number', giantNumber],
+  ['04', 'Trading card', tradingCard],
+  ['05', 'Race bib', bib],
+  ['07', 'Results board', resultsBoard],
+  ['08', 'Polaroid', polaroid],
+  ['17', 'Passport', passport],
+  ['21', 'Track your year', trackYourYear],
+  ['22', 'Track Wrapped', trackWrapped],
+  ['23', 'In numbers', inNumbers],
+  ['24', 'Top five', topFive],
+  ['25', 'The grind', theGrind],
+  ['26', 'Glow up', glowUp],
+  ['27', 'Film still', filmStill],
+  ['28', 'Hot takes', hotTakes],
+  ['29', 'Headliner', headliner],
+  ['30', 'Walk-out song', walkOut],
 ]
 /** Dealt first: your name in lights, then the pro set alternating with the five with their own personalities */
 const FEATURED = ['Headliner', 'Walk-out song', 'Track your year', 'Top five', 'Glow up', 'Film still', 'The grind', 'Hot takes', 'Track Wrapped', 'In numbers']
 
-export const POSTERS: PosterDesign[] = list.map(([name, draw], i) => ({
-  no: String(i + 1).padStart(2, '0'),
+export const POSTERS: PosterDesign[] = list.map(([no, name, draw]) => ({
+  no,
   name,
   draw,
   featured: FEATURED.includes(name) ? FEATURED.indexOf(name) + 1 : undefined,

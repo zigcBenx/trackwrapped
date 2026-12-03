@@ -8,7 +8,7 @@ import { ensurePosterFonts, loadPhoto, POSTERS, posterData, renderPoster, type P
 import { demoStats, type WrapStats } from '../wrap/stats'
 
 /*
- * The design vote: all twenty share-card designs on one page, made from your own season and (if you
+ * The design vote: every share-card design on one page, made from your own season and (if you
  * add one) your own photo. Tap up to three favourites and send them. /cards?athlete=ID, or the
  * demo season without an athlete.
  */

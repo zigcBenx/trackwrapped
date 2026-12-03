@@ -160,17 +160,6 @@ export function closestCallStake(call: NonNullable<WrapStats['closestCall']>) {
   return `behind ${call.ahead}`
 }
 
-/** "0.39 → 0.30 → 0.48" and how the story is going */
-export function nemesisTrend(gaps: number[] | undefined) {
-  if (!gaps?.length) return null
-  const shown = gaps.slice(-4)
-  const line = shown.map((g) => (g < 0 ? `+${Math.abs(g).toFixed(2)}` : g.toFixed(2))).join('  →  ')
-  const first = shown[0]!
-  const last = shown[shown.length - 1]!
-  const verdict = shown.length > 1 && last < first ? 'Closing in' : `Closest: ${Math.min(...shown).toFixed(2)}s`
-  return { line, verdict }
-}
-
 /** The ghost you race at the line: your nemesis, or your own season best when there is none */
 export const ghostName = (stats: WrapStats) => stats.nemesis?.name ?? `SB ${stats.seasonBest}`
 

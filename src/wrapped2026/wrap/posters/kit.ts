@@ -204,14 +204,6 @@ export function fit(ctx: CanvasRenderingContext2D, text: string, max: number, ma
   return size
 }
 
-/** Text with a slant, like italic, for fonts without one */
-export function slanted(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, slant = -0.18) {
-  ctx.save()
-  ctx.transform(1, 0, slant, 1, -slant * y, 0)
-  ctx.fillText(text, x, y)
-  ctx.restore()
-}
-
 // ---- The photo
 
 export type Photo = HTMLCanvasElement
@@ -328,33 +320,6 @@ export function grain(ctx: CanvasRenderingContext2D, amount = 0.08) {
   ctx.restore()
 }
 
-/** Halftone dots of the photo's darkness, in `ink` on whatever is below */
-export function halftone(ctx: CanvasRenderingContext2D, photo: Photo, x: number, y: number, w: number, h: number, ink: string, step = 14, focusY = 0.35) {
-  const sample = document.createElement('canvas')
-  const cols = Math.ceil(w / step)
-  const rows = Math.ceil(h / step)
-  sample.width = cols
-  sample.height = rows
-  const s = sample.getContext('2d', { willReadFrequently: true })!
-  drawCover(s, photo, 0, 0, cols, rows, focusY)
-  const data = s.getImageData(0, 0, cols, rows).data
-  ctx.fillStyle = ink
-  ctx.beginPath()
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const i = (r * cols + c) * 4
-      const lum = (0.299 * data[i]! + 0.587 * data[i + 1]! + 0.114 * data[i + 2]!) / 255
-      const radius = (1 - lum) * step * 0.62
-      if (radius < 0.6) continue
-      const cx = x + c * step + step / 2 + (r % 2 ? step / 2 : 0)
-      const cy = y + r * step + step / 2
-      ctx.moveTo(cx + radius, cy)
-      ctx.arc(cx, cy, radius, 0, Math.PI * 2)
-    }
-  }
-  ctx.fill()
-}
-
 // ---- Bits every poster uses
 
 /** The logo, small: every poster carries it, never over the face */
@@ -367,14 +332,6 @@ export function dateShort(iso: string | null) {
   if (!iso) return ''
   const d = new Date(iso)
   return `${['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'][d.getUTCMonth()]} ${d.getUTCDate()}`
-}
-
-/** "04.07.26" */
-export function dateDots(iso: string | null) {
-  if (!iso) return ''
-  const d = new Date(iso)
-  const two = (n: number) => String(n).padStart(2, '0')
-  return `${two(d.getUTCDate())}.${two(d.getUTCMonth() + 1)}.${String(d.getUTCFullYear()).slice(2)}`
 }
 
 export const windText = (wind: number | null | undefined) => (wind === null || wind === undefined ? '' : `${wind > 0 ? '+' : wind < 0 ? '−' : '±'}${Math.abs(wind).toFixed(1)}`)
@@ -390,19 +347,6 @@ export function seeded(seed: number) {
   return () => {
     s = (s * 9301 + 49297) % 233280
     return s / 233280
-  }
-}
-
-/** A tiny barcode: thin and thick bars from the text */
-export function barcode(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, w: number, h: number, ink = '#000') {
-  const random = seeded([...text].reduce((a, c) => a + c.charCodeAt(0), 0))
-  ctx.fillStyle = ink
-  let at = x
-  while (at < x + w) {
-    const bar = random() < 0.5 ? 2 : random() < 0.7 ? 4 : 7
-    if (at + bar > x + w) break
-    ctx.fillRect(at, y, bar, h)
-    at += bar + (random() < 0.5 ? 3 : 5)
   }
 }
 
