@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { createIntroPlayer, type IntroPlayer } from '../intro/engine'
 import { clamp01, easeOutCubic, easeOutExpo, fadeWindow, lerp, progress } from '../intro/math'
 import { createSprintWrap, type SprintWrap } from '../wrap/sprintWrap'
@@ -16,6 +16,7 @@ import { readingMs, storyRuns, type Chapter } from '../wrap/story'
 import { funFacts } from '../wrap/funFacts'
 import ProPhotos from './ProPhotos.vue'
 import CardPack from './CardPack.vue'
+import CardBack from './CardBack.vue'
 import { guessFor } from '../wrap/guess'
 import SpotifyDock from './SpotifyDock.vue'
 import WrapOnboarding from './WrapOnboarding.vue'
@@ -72,7 +73,14 @@ const dipPrompt = ref(false)
 const gunFlash = ref(false)
 const result = ref<{ title: string; detail: string; won: boolean } | null>(null)
 /** `kind` is a classic card's kind, or "poster-07" for the photo posters */
-const cards = shallowRef<Array<{ kind: string; label: string; url: string; blob: Blob }>>([])
+/** `v`: the photo it was printed with (see photoVersion), or -1 when it doesn't use the photo */
+const cards = shallowRef<Array<{ kind: string; label: string; url: string; blob: Blob; v: number }>>([])
+/** Goes up with every photo put on the cards, so a card printed before it can wait for its reprint */
+const photoVersion = ref(0)
+/** The cards turned face up so far: each one flips the first time it's swiped to */
+const revealed = shallowRef(new Set<string>())
+/** The photo on the cards, small, for the photo screen before the pack */
+const photoThumb = ref<string | null>(null)
 /** The athlete's own photo behind the posters (it never leaves the phone) */
 const userPhoto = shallowRef<Photo | null>(null)
 const photoInput = ref<HTMLInputElement>()
@@ -85,7 +93,7 @@ const photoError = ref('')
 let shareBackground: HTMLCanvasElement | null = null
 /** The walk-out song for its card, looked up when the cards are dealt (null: no song, no card) */
 let song: Song | null = null
-/** After the finish: the guess and the card pack first, then the whole deck */
+/** After the finish: the guess, your photo and the card pack first ('pack'), then the deck */
 const shareStage = ref<'pack' | 'deck'>('pack')
 const guess = guessFor(props.stats)
 /** How many cards are being printed; they appear one by one */
@@ -454,10 +462,11 @@ function posterJobs(featured?: boolean): CardJob[] {
 /** One card to a JPEG; then a frame for it to reach the screen before the next ties the phone up */
 async function print(job: CardJob) {
   const startedAt = performance.now()
+  const v = job.kind.startsWith('poster-') ? photoVersion.value : -1
   const blob = await cardBlob(job.render())
   // A short beat between cards on fast phones, so they're dealt rather than dumped
   await new Promise((resolve) => setTimeout(resolve, Math.max(0, 140 - (performance.now() - startedAt))))
-  return { kind: job.kind, label: job.label, blob, url: URL.createObjectURL(blob) }
+  return { kind: job.kind, label: job.label, blob, url: URL.createObjectURL(blob), v }
 }
 const nextFrame = () => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)))
 
@@ -507,7 +516,10 @@ async function addPhoto(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
-  if (!file) return
+  if (file) await addPhotoFile(file)
+}
+
+async function addPhotoFile(file: File) {
   photoError.value = ''
   photoBusy.value = true
   let photo: Photo
@@ -531,6 +543,7 @@ function usePro(photo: Photo) {
 
 async function applyPhoto(photo: Photo) {
   userPhoto.value = photo
+  photoVersion.value++
   // Show the first poster while the rest repaint
   const first = cards.value.findIndex((card) => card.kind.startsWith('poster-'))
   if (first >= 0) focusCard(first, false)
@@ -562,10 +575,50 @@ function onDeckScroll() {
   activeCard.value = Math.max(0, Math.min(cards.value.length - 1, Math.round(el.scrollLeft / step)))
 }
 
+/** Ready to turn face up: printed, and with the photo that's on the cards now */
+const fresh = (card: { v: number }) => card.v === -1 || card.v === photoVersion.value
+
+/** The card in the middle turns face up, once it's settled there */
+let revealTimer = 0
+function revealActive() {
+  if (shareStage.value !== 'deck') return
+  const card = cards.value[activeCard.value]
+  if (!card || revealed.value.has(card.kind) || !fresh(card)) return
+  revealed.value = new Set(revealed.value).add(card.kind)
+  audio.blip(activeCard.value % 8)
+  vibrate(15)
+}
+watch([activeCard, shareStage, cards, photoVersion], () => {
+  clearTimeout(revealTimer)
+  revealTimer = window.setTimeout(revealActive, 260)
+})
+
+/** The photo screen's preview of the photo on the cards */
+watch(userPhoto, (photo) => {
+  if (!photo) return
+  const thumb = document.createElement('canvas')
+  const scale = Math.min(1, 520 / photo.height)
+  thumb.width = Math.round(photo.width * scale)
+  thumb.height = Math.round(photo.height * scale)
+  thumb.getContext('2d')!.drawImage(photo, 0, 0, thumb.width, thumb.height)
+  photoThumb.value = thumb.toDataURL('image/jpeg', 0.85)
+})
+
+/** Where the card flying out of the pack lands: the deck's first card (or its placeholder) */
+function deckTarget() {
+  return deck.value?.querySelector('.deck-card')?.getBoundingClientRect() ?? null
+}
+
 function focusCard(i: number, shareIfActive = true) {
   const el = deck.value
   const first = el?.firstElementChild as HTMLElement | null
   if (!el || !first) return
+  // Still face down: a tap turns it over
+  if (i === activeCard.value && cards.value[i] && !revealed.value.has(cards.value[i]!.kind)) {
+    clearTimeout(revealTimer)
+    revealActive()
+    return
+  }
   if (i === activeCard.value && shareIfActive) {
     void share(cards.value[i]!)
     return
@@ -960,19 +1013,24 @@ onBeforeUnmount(() => {
       </p>
     </header>
 
-    <section v-if="phase === 'share' && shareStage === 'pack'" class="share pack-stage" @pointerdown.stop>
+    <section v-if="phase === 'share'" class="share" :class="{ veiled: shareStage === 'pack', landed: shareStage === 'deck' }" @pointerdown.stop>
+      <!-- First the guess, your photo and the pack; its top card lands on the deck's first -->
       <CardPack
+        v-if="shareStage === 'pack'"
         :guess="guess"
-        :cards="cards"
         :total="cardsTotal"
         :season="SEASON"
         :name="stats.athleteName"
         :event="stats.discipline"
         :audio="audio"
-        @done="shareStage = 'deck'"
+        :photo="photoThumb"
+        :photo-busy="photoBusy"
+        :photo-error="photoError"
+        :target="deckTarget"
+        @photo="addPhotoFile"
+        @pro="proOpen = proOpened = true"
+        @landed="shareStage = 'deck'"
       />
-    </section>
-    <section v-else-if="phase === 'share'" class="share" @pointerdown.stop>
       <header class="share-head">
         <p class="eyebrow-text">Your {{ SEASON }}, wrapped</p>
         <p class="share-title">{{ cards.length ? `${cardsTotal} cards for your story` : 'Printing your cards…' }}</p>
@@ -985,34 +1043,43 @@ onBeforeUnmount(() => {
         </div>
         <p class="photo-note" :class="{ bad: photoError }">{{ photoError || 'Goes behind the posters. Stays on your phone.' }}</p>
       </header>
-      <div v-if="cards.length" ref="deck" class="deck" @scroll.passive="onDeckScroll">
+      <div ref="deck" class="deck" @scroll.passive="onDeckScroll">
+        <!-- Face down until it's swiped to (and printed), then it flips -->
         <button
           v-for="(card, i) in cards"
           :key="card.kind"
           type="button"
           class="deck-card"
-          :class="{ active: i === activeCard }"
+          :class="{ active: i === activeCard, revealed: revealed.has(card.kind) }"
           :style="{ '--i': i % 6 }"
           :aria-label="`${card.label}: ${i === activeCard ? 'share' : 'show'}`"
           @click="focusCard(i)"
         >
-          <img :src="card.url" :alt="`${card.label} story card`" />
-          <span class="shine" aria-hidden="true" />
+          <span class="flip">
+            <span class="face back"><CardBack /></span>
+            <span class="face front">
+              <img :src="card.url" :alt="`${card.label} story card`" />
+              <span class="shine" aria-hidden="true" />
+            </span>
+          </span>
         </button>
+        <!-- Still printing the first: its back holds the place (the pack's card lands here) -->
+        <div v-if="!cards.length" class="deck-card active ghost" aria-hidden="true">
+          <span class="flip"><span class="face back"><CardBack /></span></span>
+        </div>
       </div>
-      <div v-else class="deck-loading" aria-hidden="true"><span /><span /><span /></div>
-      <p v-if="cards.length" class="counter" aria-hidden="true">
+      <p class="counter" :class="{ hidden: !cards.length }" aria-hidden="true">
         <strong>{{ activeCard + 1 }}</strong> / {{ cardsTotal }}
       </p>
-      <div v-if="cards.length" class="share-actions">
-        <button type="button" class="share-primary" :disabled="sharing !== null" @click="share(cards[activeCard]!)">
+      <div class="share-actions" :class="{ hidden: !cards.length }">
+        <button type="button" class="share-primary" :disabled="sharing !== null" @click="cards[activeCard] && share(cards[activeCard]!)">
           {{ sharing === cards[activeCard]?.kind ? 'Opening…' : `Share “${cards[activeCard]?.label}”` }}
         </button>
         <button type="button" class="share-secondary" :disabled="sharing !== null || printing" @click="shareAll">
           {{ sharing === 'all' ? 'Opening…' : `All ${cardsTotal}` }}
         </button>
       </div>
-      <p v-if="cards.length" class="share-hint">
+      <p class="share-hint" :class="{ hidden: !cards.length }">
         Swipe through · Instagram → Story ·
         <a :href="`/cards${props.stats.athleteId ? `?athlete=${props.stats.athleteId}` : ''}`">Vote on the designs</a>
       </p>
@@ -1703,19 +1770,18 @@ p {
 .deck-card {
   position: relative;
   flex: 0 0 var(--card-w);
+  aspect-ratio: 9 / 16;
   padding: 0;
-  overflow: hidden;
-  background: #000;
-  border: 1px solid rgba(125, 255, 30, 0.35);
-  border-radius: 14px;
+  background: none;
+  border: 0;
   scroll-snap-align: center;
   cursor: pointer;
   opacity: 0.5;
   transform: scale(0.86);
+  perspective: 1100px;
   transition:
     transform 0.35s cubic-bezier(0.2, 0.9, 0.3, 1),
-    opacity 0.35s,
-    box-shadow 0.35s;
+    opacity 0.35s;
   /* Dealt in from below, each as soon as it's printed */
   animation: deal 0.75s cubic-bezier(0.2, 0.9, 0.25, 1.15) backwards;
   animation-delay: calc(var(--i) * 70ms);
@@ -1724,6 +1790,39 @@ p {
 .deck-card.active {
   opacity: 1;
   transform: scale(1);
+}
+
+/* Front and back: it turns over the first time it's in the middle */
+.flip {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  transition: transform 0.8s cubic-bezier(0.3, 1.25, 0.45, 1);
+}
+
+.deck-card.revealed .flip {
+  transform: rotateY(180deg);
+}
+
+.face {
+  position: absolute;
+  inset: 0;
+  border-radius: 14px;
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
+}
+
+.face.front {
+  overflow: hidden;
+  background: #000;
+  border: 1px solid rgba(125, 255, 30, 0.35);
+  transform: rotateY(180deg);
+  transition:
+    border-color 0.35s,
+    box-shadow 0.35s;
+}
+
+.deck-card.active .face.front {
   border-color: var(--color-neon);
   box-shadow:
     0 0 0 1px rgba(125, 255, 30, 0.4),
@@ -1734,47 +1833,55 @@ p {
 .deck-card img {
   display: block;
   width: 100%;
-  aspect-ratio: 9 / 16;
+  height: 100%;
   object-fit: cover;
 }
 
-/* A glint across each card as it lands */
+/* The placeholder back never deals in: the pack's card lands right on it */
+.deck-card.ghost {
+  animation: none;
+  cursor: default;
+}
+
+/* A glint across each card as it turns face up */
 .shine {
   position: absolute;
   inset: 0;
   background: linear-gradient(105deg, transparent 35%, rgba(255, 255, 255, 0.32) 48%, rgba(200, 255, 160, 0.18) 52%, transparent 65%);
   transform: translateX(-120%);
-  animation: shine 1.1s ease-in-out both;
-  animation-delay: calc(var(--i) * 120ms + 750ms);
   pointer-events: none;
 }
 
-.deck-card.active .shine {
+.deck-card.revealed .shine {
+  animation: shine-flip 1.1s 0.45s ease-in-out both;
+}
+
+.deck-card.revealed.active .shine {
   animation:
-    shine 1.1s ease-in-out both calc(var(--i) * 120ms + 750ms),
+    shine-flip 1.1s 0.45s ease-in-out both,
     shine-again 5s ease-in-out 3s infinite;
 }
 
-.deck-loading {
-  display: flex;
-  justify-content: center;
-  gap: 10px;
+/* Under the pack: laid out (so the pack knows where to land) but not seen yet */
+.share.veiled > :not(.cp) {
+  visibility: hidden;
 }
 
-.deck-loading span {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--color-neon);
-  animation: pulse 0.9s ease-in-out infinite;
+/* Once the card has landed: the rest of the deck slides in from the side, the controls rise */
+.share.landed .deck-card:not(:first-child) {
+  animation: land-in 0.7s cubic-bezier(0.2, 0.9, 0.25, 1) backwards;
+  animation-delay: calc(var(--i) * 70ms + 120ms);
 }
 
-.deck-loading span:nth-child(2) {
-  animation-delay: 0.15s;
+.share.landed .share-head,
+.share.landed .counter,
+.share.landed .share-actions,
+.share.landed .share-hint {
+  animation: rise-in 0.55s 0.25s ease-out both;
 }
 
-.deck-loading span:nth-child(3) {
-  animation-delay: 0.3s;
+.hidden {
+  visibility: hidden;
 }
 
 .counter {
@@ -1916,6 +2023,29 @@ p {
   from {
     opacity: 0;
     transform: translateY(70vh) rotate(calc(-10deg + var(--i) * 4deg)) scale(0.7);
+  }
+}
+
+@keyframes land-in {
+  from {
+    opacity: 0;
+    transform: translateX(55vw) rotate(8deg) scale(0.8);
+  }
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+
+@keyframes shine-flip {
+  from {
+    transform: translateX(-120%);
+  }
+  to {
+    transform: translateX(120%);
   }
 }
 

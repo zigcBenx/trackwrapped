@@ -5,18 +5,25 @@ import type { WrapStats } from './stats'
 /*
  * One quick guess before the card pack: the whole season added up. Runs: every race back to back,
  * on the clock. Jumps and throws: every mark end to end (pole vault: every bar stacked up).
- * Three answers to tap, one of them right, then the real number counts up.
- * The race's story keeps this number to itself so the guess isn't spoiled.
+ * You slide to your guess, then the real number slides in next to it.
+ * The slider's range comes from the event: about forty races at your own season best, so a 100m
+ * slider tops out at minutes and a 1500m one at hours. The race's story keeps the number to itself.
  */
 
 export interface Guess {
   question: string
-  note: string
-  options: Array<{ label: string; right: boolean }>
-  /** The real number, as counted up on the answer */
+  /** The real number, in `unit` */
   value: number
+  /** The slider runs from 0 to max, in steps of step */
+  max: number
+  step: number
+  unit: 'seconds' | 'minutes' | 'metres'
+  /** The unit after a number on the slider: "s", "min", "m" */
+  short: string
+  /** Decimals for the real number as it counts up */
   decimals: number
-  unit: string
+  /** Close enough to call it spot on */
+  close: number
   /** What the number is like */
   line: string
 }
@@ -28,25 +35,24 @@ export function hasGuess(stats: WrapStats) {
   return field ? (stats.totalDistance ?? 0) > 0 : (stats.secondsRaced ?? 0) >= 15
 }
 
-/** Two significant figures: 241 → 240, 87 → 87, 1234 → 1200 */
-function nice(value: number) {
-  if (value < 10) return Math.max(1, Math.round(value))
-  const step = 10 ** (Math.floor(Math.log10(value)) - 1)
-  return Math.round(value / step) * step
+/** "10.85" → 10.85, "1:52.34" → 112.34, "15.56" → 15.56 */
+function markValue(mark: string | null | undefined) {
+  const parts = String(mark ?? '').replace(/[^\d:.]/g, '').split(':').map(Number)
+  if (!parts.length || parts.some((n) => !Number.isFinite(n))) return null
+  const value = parts.reduce((sum, n) => sum * 60 + n, 0)
+  return value > 0 ? value : null
 }
 
-/** The truth and two wrong answers that sound just as possible, smallest first */
-function options(truth: number, label: (value: number) => string) {
-  // Where the truth sits among the three: lowest, middle or highest
-  const patterns = [
-    [1, 2.1, 4],
-    [0.45, 1, 2.2],
-    [0.25, 0.5, 1],
-  ]
-  const pattern = patterns[Math.floor(Math.random() * patterns.length)]!
-  const out = pattern.map((ratio) => ({ label: label(ratio === 1 ? truth : truth * ratio), right: ratio === 1 }))
-  // Rounding can make two the same on tiny numbers: spread them apart
-  return new Set(out.map((o) => o.label)).size === 3 ? out : [0.4, 1, 2.5].map((ratio) => ({ label: label(truth * ratio), right: ratio === 1 }))
+/** Rounded up to a number a slider can end on: 432 → 500, 0.9 → 1, 2800 → 3000 */
+function niceCeil(value: number) {
+  const power = 10 ** Math.floor(Math.log10(value))
+  const step = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((s) => s * power >= value) ?? 10
+  return step * power
+}
+
+/** The top of the slider: about forty outings at your own level, with room above the truth */
+function range(perOuting: number, truth: number) {
+  return niceCeil(Math.max(perOuting * 40, truth * 1.4))
 }
 
 export function guessFor(stats: WrapStats): Guess | null {
@@ -55,28 +61,29 @@ export function guessFor(stats: WrapStats): Guess | null {
 
   if (!field) {
     const total = stats.secondsRaced!
-    // Minutes read better than seconds once it's more than a minute and a half
-    const label = (seconds: number) => (total >= 90 ? `${nice(seconds / 60)} min` : `${nice(seconds)} sec`)
+    const metres = Number.parseInt(stats.discipline, 10)
+    const perRace = markValue(stats.seasonBest) ?? (metres > 0 ? metres / 8 : 12)
     const line =
       total < 200
         ? 'Shorter than one song. A whole year of training for it.'
         : total < 420
           ? 'About two songs long. A whole year of training for it.'
           : `${Math.round(total / 60)} minutes of racing. A whole year of training for it.`
-    return {
-      question: `Every race of ${SEASON}, back to back. How long?`,
-      note: `${stats.races} races on the clock`,
-      options: options(total, label),
-      value: total,
-      decimals: 1,
-      unit: 'seconds',
-      line,
+    const question = `Every race of ${SEASON}, back to back. How long?`
+    const top = range(perRace, total)
+    // Past half an hour, seconds are too fine to slide through: minutes
+    if (top > 1800) {
+      const max = range(perRace / 60, total / 60)
+      return { question, value: total / 60, max, step: 1, unit: 'minutes', short: 'min', decimals: 0, close: Math.max(1, (total / 60) * 0.1), line }
     }
+    return { question, value: total, max: top, step: 1, unit: 'seconds', short: 's', decimals: 1, close: Math.max(3, total * 0.1), line }
   }
 
   const metres = stats.totalDistance!
   const vault = fieldStyleOf(stats.discipline) === 'vault'
   const jump = stats.kind === 'jump'
+  const perComp = markValue(stats.seasonBest) ?? (vault ? 4.5 : jump ? 6.5 : 50)
+  const max = range(perComp, metres)
   const line = vault
     ? metres >= 93
       ? 'Taller than the Statue of Liberty.'
@@ -93,12 +100,14 @@ export function guessFor(stats: WrapStats): Guess | null {
   return {
     question: vault
       ? `Every bar you cleared in ${SEASON}, stacked up. How high?`
-      : `Every ${jump ? 'jump' : 'throw'} of ${SEASON}, end to end. How far?`,
-    note: `${stats.races} competitions, best mark of each`,
-    options: options(metres, (value) => `${nice(value)} m`),
+      : `Your best ${jump ? 'jumps' : 'throws'} of ${SEASON}, end to end. How far?`,
     value: metres,
-    decimals: 0,
+    max,
+    step: max > 1500 ? 10 : 1,
     unit: 'metres',
+    short: 'm',
+    decimals: 0,
+    close: Math.max(2, metres * 0.1),
     line,
   }
 }
