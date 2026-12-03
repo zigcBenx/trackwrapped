@@ -1,6 +1,7 @@
 import { ordinal, shortDate, type SeasonResult, type WrapStats } from './stats'
 import { SEASON } from '../config/season'
 import { FIELD_RULES, fieldRulesFor, type EventKind } from './events'
+import { hasGuess } from './guess'
 
 /*
  * The season told as the race: each gate is a chapter, in calendar order, so running the 100m
@@ -368,8 +369,10 @@ function curveChapter(stats: WrapStats, curve: SeasonCurve): Chapter {
         : worseBy(first.value, bestPoint.value) >= (terms.kind === 'run' ? 0.1 : 0.4)
           ? `From *${first.mark}* to *${bestPoint.mark}*. Ups, downs, and up again.`
           : `Ups, downs, and *${bestPoint.mark}* at the top.`
+  // The total is the guess before the card pack: the race keeps it to itself
+  const secret = hasGuess(stats)
   if (terms.kind !== 'run') {
-    const metres = stats.totalDistance
+    const metres = secret ? null : stats.totalDistance
     const verb = terms.kind === 'jump' ? 'jumped' : 'thrown'
     return {
       kind: 'curve',
@@ -381,7 +384,7 @@ function curveChapter(stats: WrapStats, curve: SeasonCurve): Chapter {
       curve,
     }
   }
-  const total = stats.secondsRaced
+  const total = secret ? null : stats.secondsRaced
   return {
     kind: 'curve',
     mood: 'calm',
@@ -540,7 +543,7 @@ export function buildStory(stats: WrapStats, maxChapters = 8, kind: EventKind = 
   const curve = seasonCurve(stats)
   const chapters = picked.map((p) => p.chapter)
   if (curve) chapters.push(curveChapter(stats, curve))
-  else if (kind === 'run' ? stats.secondsRaced : stats.totalDistance) chapters.push(secondsChapter(stats))
+  else if (!hasGuess(stats) && (kind === 'run' ? stats.secondsRaced : stats.totalDistance)) chapters.push(secondsChapter(stats))
   chapters.push(stats.nemesis ? nemesisChapter(stats.nemesis) : field(stats))
   return chapters.map((chapter) => ({ ...chapter, story: sentence(chapter.story.replace(/\s+/g, ' ').trim()) }))
 }

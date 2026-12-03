@@ -15,6 +15,8 @@ import { createPhotoFinish } from '../wrap/photoFinish'
 import { readingMs, storyRuns, type Chapter } from '../wrap/story'
 import { funFacts } from '../wrap/funFacts'
 import ProPhotos from './ProPhotos.vue'
+import CardPack from './CardPack.vue'
+import { guessFor } from '../wrap/guess'
 import SpotifyDock from './SpotifyDock.vue'
 import WrapOnboarding from './WrapOnboarding.vue'
 import { actionFor, FIELD_RULES, type WrapEvent } from '../wrap/events'
@@ -83,6 +85,9 @@ const photoError = ref('')
 let shareBackground: HTMLCanvasElement | null = null
 /** The walk-out song for its card, looked up when the cards are dealt (null: no song, no card) */
 let song: Song | null = null
+/** After the finish: the guess and the card pack first, then the whole deck */
+const shareStage = ref<'pack' | 'deck'>('pack')
+const guess = guessFor(props.stats)
 /** How many cards are being printed; they appear one by one */
 const cardsTotal = ref(0)
 const printing = computed(() => cards.value.length < cardsTotal.value)
@@ -955,7 +960,19 @@ onBeforeUnmount(() => {
       </p>
     </header>
 
-    <section v-if="phase === 'share'" class="share" @pointerdown.stop>
+    <section v-if="phase === 'share' && shareStage === 'pack'" class="share pack-stage" @pointerdown.stop>
+      <CardPack
+        :guess="guess"
+        :cards="cards"
+        :total="cardsTotal"
+        :season="SEASON"
+        :name="stats.athleteName"
+        :event="stats.discipline"
+        :audio="audio"
+        @done="shareStage = 'deck'"
+      />
+    </section>
+    <section v-else-if="phase === 'share'" class="share" @pointerdown.stop>
       <header class="share-head">
         <p class="eyebrow-text">Your {{ SEASON }}, wrapped</p>
         <p class="share-title">{{ cards.length ? `${cardsTotal} cards for your story` : 'Printing your cards…' }}</p>
@@ -1701,6 +1718,7 @@ p {
     box-shadow 0.35s;
   /* Dealt in from below, each as soon as it's printed */
   animation: deal 0.75s cubic-bezier(0.2, 0.9, 0.25, 1.15) backwards;
+  animation-delay: calc(var(--i) * 70ms);
 }
 
 .deck-card.active {

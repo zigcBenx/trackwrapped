@@ -1,4 +1,5 @@
 import { fieldStyleOf } from './events'
+import { hasGuess } from './guess'
 import { ordinal, type WrapStats } from './stats'
 
 /*
@@ -39,7 +40,8 @@ export function funFacts(stats: WrapStats, count = 3): FunFact[] {
   // Distance raced against the warm-ups it took
   const track = results.map((r) => metres(r.discipline)).filter((m): m is number => m !== null)
   const total = track.reduce((sum, m) => sum + m, 0)
-  if (field && stats.totalDistance) {
+  // Not when it's the guess before the card pack
+  if (field && stats.totalDistance && !hasGuess(stats)) {
     const metres = Math.round(stats.totalDistance)
     const jump = stats.kind === 'jump'
     const vault = fieldStyleOf(stats.discipline) === 'vault'
