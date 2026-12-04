@@ -5,6 +5,7 @@ import type { createStadiumAudio } from '../wrap/audio'
 import markUrl from '../brand/tw-mark.png'
 import TwLogo from './TwLogo.vue'
 import CardBack from './CardBack.vue'
+import { partner } from '../wrap/partner'
 
 /*
  * Between the finish line and the deck, one action per screen:
@@ -406,7 +407,12 @@ onBeforeUnmount(() => {
                 <span class="lines" />
                 <img :src="markUrl" alt="" class="watermark" />
                 <span class="front-content">
-                  <span class="logo"><TwLogo :height="22" /></span>
+                  <span class="logo">
+                    <TwLogo :height="22" />
+                    <span v-if="partner?.tier === 'main'" class="presented">
+                      Presented by <img :src="partner.logoUrl" :alt="partner.name" />
+                    </span>
+                  </span>
                   <span class="big">
                     <span class="big-small">Your</span>
                     <span class="big-year">{{ season }}</span>
@@ -1026,6 +1032,35 @@ h2 {
   background-clip: text;
   text-shadow: none;
   filter: drop-shadow(0 0 14px rgba(125, 255, 30, 0.55));
+}
+
+.logo {
+  display: grid;
+  justify-items: start;
+  gap: 9px;
+}
+
+/* The main partner's line, under ours */
+.presented {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px 5px 11px;
+  font-size: calc(var(--w) * 0.026);
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.72);
+  background: rgba(0, 0, 0, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+}
+
+.presented img {
+  height: calc(var(--w) * 0.062);
+  width: auto;
+  max-width: calc(var(--w) * 0.34);
+  object-fit: contain;
 }
 
 .kind {

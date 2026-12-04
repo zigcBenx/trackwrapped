@@ -6,6 +6,7 @@ import { filmStill, glowUp, hotTakes, theGrind, topFive } from './designs6'
 import { headliner } from './designs7'
 import { walkOut } from './designs8'
 import { H, W, type PosterData, type Photo } from './kit'
+import { drawPresentedBy } from '../partner'
 
 export { ensurePosterFonts, loadPhoto, posterData, type PosterData, type Photo } from './kit'
 
@@ -134,6 +135,8 @@ export function renderPoster(design: PosterDesign, data: PosterData, photo: Phot
   ctx.save()
   design.draw(ctx, data, photo ?? stadiumStandIn())
   ctx.restore()
+  // The main partner, in the same place on every card (only in the partner preview)
+  drawPresentedBy(ctx, W)
   return canvas
 }
 

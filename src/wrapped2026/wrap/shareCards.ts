@@ -3,6 +3,7 @@ import type { WrapStats } from './stats'
 import { SEASON } from '../config/season'
 import { drawTourShirt } from './tourShirt'
 import { drawLogo } from '../brand/logo'
+import { drawPresentedBy } from './partner'
 
 /*
  * Instagram-story cards (1080x1920). Everything important sits between y=260 and y=1580:
@@ -57,6 +58,7 @@ export function renderTourCard(stats: WrapStats, background: HTMLCanvasElement |
   backdrop(ctx, background, 0.82)
   frame(ctx, stats)
   drawTourShirt(ctx, stats, W / 2, 470)
+  drawPresentedBy(ctx, W)
   return canvas
 }
 

@@ -5,6 +5,8 @@ import { createRace, type HurdleMotion, type RaceHandle } from '../intro/scenes/
 import type { DisciplineScene as BaseScene } from '../intro/engine'
 import { LANE_W, NEON } from '../intro/stadium/stadium'
 import { createCrowd } from './crowd'
+import { createBoards, type Boards } from './boards'
+import { partner } from './partner'
 import { cornerBrackets, fitFont, NEON_CSS, setFont } from './draw'
 import type { WrapStats } from './stats'
 import { buildStory, chaptersFor, type Chapter, type ChapterKind, type Mood, type SeasonCurve } from './story'
@@ -470,16 +472,14 @@ export function createSprintWrap(stats: WrapStats, event: WrapEvent) {
   }
 
   // The crowd: fans in the stands, from behind the start to past the finish
-  const crowd = createCrowd(
-    race.scene,
-    race.layout,
-    race.stands.map((stand) =>
-      // Straights: only the stretch the camera sees
-      // (The discus flies far beyond where the walk ends)
-      event.bend ? stand : { ...stand, from: Math.max(stand.from, race.startS - 30), to: Math.min(stand.to, race.finishS + (stations ? 120 : 90)) },
-    ),
-    stats,
+  const crowdStands = race.stands.map((stand) =>
+    // Straights: only the stretch the camera sees
+    // (The discus flies far beyond where the walk ends)
+    event.bend ? stand : { ...stand, from: Math.max(stand.from, race.startS - 30), to: Math.min(stand.to, race.finishS + (stations ? 120 : 90)) },
   )
+  const crowd = createCrowd(race.scene, race.layout, crowdStands, stats)
+  /** A partner's LED boards in front of the stands (the partner preview only), once their logo is in */
+  let boards: Boards | null = null
 
   // Past you: a cold silver ghost, ahead by your real gap to your PB (scaled to the compressed race)
   const pastGhost = createGhost(PAST_COLOR)
@@ -571,6 +571,16 @@ export function createSprintWrap(stats: WrapStats, event: WrapEvent) {
     intro.setReading?.(reading)
     const presence = 1 - 0.85 * Math.min(1, quiet)
     crowd.set(performance.now() / 1000, light, cheer, wave, presence)
+    if (!boards && partner.value) {
+      // Straight races get a row across the far end too, behind where the camera stops
+      const run = event.kind === 'run'
+      const end = run && !event.bend ? { s: race.finishS + 36, from: -6, to: 8 * LANE_W + 6 } : undefined
+      // The big screen over the far end of the finishing straight: low behind the boards on a straight,
+      // up over the back of the stands on the oval
+      const screen = run ? (event.bend ? { s: race.finishS + 92, d: 4 * LANE_W, y: 15 } : { s: race.finishS + 72, d: 4 * LANE_W, y: 5 }) : undefined
+      boards = createBoards(race.scene, race.layout, crowdStands, partner.value, end, screen)
+    }
+    boards?.set(performance.now() / 1000, light)
     crowdNoise = light * presence * (0.35 + 0.65 * cheer)
 
     return {
@@ -595,6 +605,7 @@ export function createSprintWrap(stats: WrapStats, event: WrapEvent) {
       ghost.dispose()
       pastGhost.dispose()
       crowd.dispose()
+      boards?.dispose()
       plateGeometry.dispose()
       for (const plate of plates) {
         plate.texture.dispose()

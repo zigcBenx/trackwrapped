@@ -16,6 +16,7 @@ import { readingMs, storyRuns, type Chapter } from '../wrap/story'
 import { funFacts } from '../wrap/funFacts'
 import ProPhotos from './ProPhotos.vue'
 import CardPack from './CardPack.vue'
+import { partner } from '../wrap/partner'
 import CardBack from './CardBack.vue'
 import { guessFor } from '../wrap/guess'
 import SpotifyDock from './SpotifyDock.vue'
@@ -885,6 +886,12 @@ onBeforeUnmount(() => {
       <span ref="progressDot" class="dot" />
     </div>
 
+    <!-- The partner preview: a broadcast-style bug, as the timing partner's next to the clock on TV -->
+    <div v-if="partner && phase !== 'enter' && phase !== 'share'" class="partner-bug" aria-hidden="true">
+      <span class="partner-role">{{ partner.role }}</span>
+      <img :src="partner.logoUrl" alt="" />
+    </div>
+
     <button v-if="phase !== 'enter'" type="button" class="mute" :aria-label="muted ? 'Unmute' : 'Mute'" @pointerdown.stop @click="toggleMute">
       {{ muted ? 'Sound off' : 'Sound on' }}
     </button>
@@ -1155,6 +1162,44 @@ p {
   border-radius: 50%;
   background: var(--color-neon);
   box-shadow: 0 0 12px var(--color-neon);
+}
+
+.partner-bug {
+  position: absolute;
+  top: max(24px, calc(env(safe-area-inset-top) + 10px));
+  left: 14px;
+  z-index: 2;
+  display: grid;
+  gap: 4px;
+  padding: 7px 12px 8px;
+  background: rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 10px;
+  pointer-events: none;
+  animation: bug-in 0.6s 0.4s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+
+.partner-role {
+  font: 700 0.56rem/1 'Archivo', sans-serif;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.partner-bug img {
+  display: block;
+  height: 26px;
+  width: auto;
+  max-width: 132px;
+  object-fit: contain;
+  object-position: left center;
+}
+
+@keyframes bug-in {
+  from {
+    opacity: 0;
+    transform: translateX(-12px);
+  }
 }
 
 .mute {
