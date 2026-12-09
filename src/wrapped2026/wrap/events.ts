@@ -3,14 +3,14 @@ import type { HurdleSpec } from '../intro/scenes/race'
 /*
  * Every event the wrap can stage, keyed by the short discipline label the wrap API returns.
  * Runs reuse the race engine (straight or full lap, with or without hurdles); the jump and the
- * throw have scenes of their own. Keep `PLAYABLE_DISCIPLINES` in support.ts and PLAYABLE in
+ * throw have scenes of their own (the high jump shares the vault's bar, the shot and the hammer the discus's circle). Keep `PLAYABLE_DISCIPLINES` in support.ts and PLAYABLE in
  * api/_lib/wrap.js in step with this list.
  */
 
 export type EventKind = 'run' | 'jump' | 'throw'
 
 /** Which scene stages a jump or a throw */
-export type FieldStyle = 'longJump' | 'tripleJump' | 'vault' | 'javelin' | 'discus'
+export type FieldStyle = 'longJump' | 'tripleJump' | 'highJump' | 'vault' | 'javelin' | 'discus' | 'shot' | 'hammer'
 
 export interface WrapEvent {
   /** Short label, as the API returns it: "100m", "400mH", "Long Jump" */
@@ -69,6 +69,10 @@ export function eventFor(discipline: string, sex: 'M' | 'W' | null | undefined):
     case 'Triple Jump':
       // The long jump's runway, with the board far back: hop, step and jump come after the one tap
       return { key: 'Triple Jump', kind: 'jump', style: 'tripleJump', title: 'TRIPLE JUMP', distance: 48, runTime: 3.2 }
+    case 'High Jump':
+      // The run-up (longer than a real one, for the story stops), the takeoff a stride from the bar,
+      // then the flop over it
+      return { key: 'High Jump', kind: 'jump', style: 'highJump', title: 'HIGH JUMP', distance: 40, runTime: 3.1 }
     case 'Pole Vault':
       return { key: 'Pole Vault', kind: 'jump', style: 'vault', title: 'POLE VAULT', distance: 44, runTime: 3.3 }
     case 'Javelin Throw':
@@ -77,8 +81,35 @@ export function eventFor(discipline: string, sex: 'M' | 'W' | null | undefined):
       // A few steps into the circle, the turn to face the back, the wind-up, then a slow turn and a half
       // with a story stop at each stage of it
       return { key: 'Discus Throw', kind: 'throw', style: 'discus', title: 'DISCUS', distance: 5, runTime: 7.3 }
+    case 'Shot Put':
+      // The discus's walk in and spin, in a smaller circle, the shot at the neck
+      return { key: 'Shot Put', kind: 'throw', style: 'shot', title: 'SHOT PUT', distance: 5, runTime: 7.3 }
+    case 'Hammer Throw':
+      // The same walk in and spin, the hammer swinging round in front of you
+      return { key: 'Hammer Throw', kind: 'throw', style: 'hammer', title: 'HAMMER', distance: 5, runTime: 7.3 }
     default:
       return null
+  }
+}
+
+/** Clears a bar rather than reaching a distance */
+export const isHeight = (style: FieldStyle | null | undefined) => style === 'vault' || style === 'highJump'
+/** Spins in a circle: the discus, the shot, the hammer */
+export const isCircle = (style: FieldStyle | null | undefined) => style === 'discus' || style === 'shot' || style === 'hammer'
+
+/** A mark to stage when the season best can't be read */
+export function fallbackMark(style: FieldStyle | null | undefined, kind: EventKind) {
+  switch (style) {
+    case 'vault':
+      return 4.5
+    case 'highJump':
+      return 1.9
+    case 'tripleJump':
+      return 13.5
+    case 'shot':
+      return 14
+    default:
+      return kind === 'jump' ? 6.5 : 55
   }
 }
 
@@ -87,7 +118,10 @@ export function fieldStyleOf(discipline: string | null | undefined): FieldStyle 
   const name = (discipline ?? '').toLowerCase()
   if (name.includes('vault')) return 'vault'
   if (name.includes('discus')) return 'discus'
-  if (name.includes('javelin') || name.includes('throw') || name.includes('shot') || name.includes('hammer')) return 'javelin'
+  if (name.includes('shot')) return 'shot'
+  if (name.includes('hammer')) return 'hammer'
+  if (name.includes('javelin') || name.includes('throw')) return 'javelin'
+  if (name.includes('high')) return 'highJump'
   if (name.includes('triple')) return 'tripleJump'
   if (name.includes('jump')) return 'longJump'
   return null
@@ -130,6 +164,10 @@ export interface FieldRules {
   people: string
   verb: string
   finale: string
+  /** Where it happens: "on the runway", "in the circle" */
+  where: string
+  /** "Nobody has ever seen you jump higher": jump, vault, throw */
+  first: string
 }
 
 const RUNWAY: [string, string] = ['On the runway', 'Ready']
@@ -158,6 +196,8 @@ export const FIELD_RULES: Record<FieldStyle, FieldRules> = {
     people: 'jumpers',
     verb: 'JUMPED',
     finale: 'Rematch on the runway. *Hit the board.*',
+    where: 'on the runway',
+    first: 'jump',
   },
   tripleJump: {
     cue: 'Jump!',
@@ -182,6 +222,35 @@ export const FIELD_RULES: Record<FieldStyle, FieldRules> = {
     people: 'jumpers',
     verb: 'JUMPED',
     finale: 'Rematch on the runway. *Hit the board.*',
+    where: 'on the runway',
+    first: 'jump',
+  },
+  highJump: {
+    cue: 'Jump!',
+    start: 'Tap to start your run-up',
+    note: 'Then tap again to take off at the bar',
+    calls: ['On the apron', 'Ready'],
+    moment: 'Takeoff',
+    word: 'takeoff',
+    none: 'No jump',
+    late: 'Took off late',
+    early: 'Took off early',
+    scale: { perfect: 0.04, good: 0.02, edge: 0.02, rate: 0.6, max: 0.2 },
+    foulMark: 1,
+    step: 0.01,
+    rule: {
+      title: ['Tap to', 'run, then jump'],
+      text: 'One tap starts your run-up. The run-up runs itself. Tap again to take off at the bar.',
+      warn: 'Too late and the bar comes down.',
+      moment: 'take off',
+    },
+    better: 'higher',
+    best: 'highest',
+    people: 'jumpers',
+    verb: 'CLEARED',
+    finale: 'Rematch at the bar. *Time your takeoff.*',
+    where: 'at the bar',
+    first: 'jump',
   },
   vault: {
     cue: 'Plant!',
@@ -207,6 +276,8 @@ export const FIELD_RULES: Record<FieldStyle, FieldRules> = {
     people: 'vaulters',
     verb: 'CLEARED',
     finale: 'Rematch at the box. *Plant it.*',
+    where: 'at the box',
+    first: 'vault',
   },
   javelin: {
     cue: 'Throw!',
@@ -231,6 +302,8 @@ export const FIELD_RULES: Record<FieldStyle, FieldRules> = {
     people: 'throwers',
     verb: 'THROWN',
     finale: 'Rematch on the runway. *Nail the release.*',
+    where: 'on the runway',
+    first: 'throw',
   },
   discus: {
     cue: 'Throw!',
@@ -255,6 +328,60 @@ export const FIELD_RULES: Record<FieldStyle, FieldRules> = {
     people: 'throwers',
     verb: 'THROWN',
     finale: 'Rematch in the circle. *Nail the release.*',
+    where: 'in the circle',
+    first: 'throw',
+  },
+  shot: {
+    cue: 'Put!',
+    start: 'Tap to step into the circle',
+    note: 'Then tap again as you spin round to face the field',
+    calls: ['In the circle', 'Ready'],
+    moment: 'Release',
+    word: 'release',
+    none: 'No put',
+    late: 'Out of the sector',
+    early: 'Released early',
+    scale: { perfect: 0.35, good: 0.2, edge: 0.15, rate: 8, max: 2.5 },
+    foulMark: 0.88,
+    rule: {
+      title: ['Tap to', 'spin, then put'],
+      text: 'One tap and you step into the circle. You spin by yourself. Tap again as you come round to face the field.',
+      warn: 'Too late and it lands out of the sector: red flag.',
+      moment: 'let it go',
+    },
+    better: 'further',
+    best: 'farthest',
+    people: 'throwers',
+    verb: 'PUT',
+    finale: 'Rematch in the circle. *Nail the release.*',
+    where: 'in the circle',
+    first: 'throw',
+  },
+  hammer: {
+    cue: 'Throw!',
+    start: 'Tap to step into the circle',
+    note: 'Then tap again as you spin round to face the field',
+    calls: ['In the circle', 'Ready'],
+    moment: 'Release',
+    word: 'release',
+    none: 'No throw',
+    late: 'Into the cage',
+    early: 'Released early',
+    scale: { perfect: 1.2, good: 0.7, edge: 0.4, rate: 30, max: 10 },
+    foulMark: 0.88,
+    rule: {
+      title: ['Tap to', 'spin, then throw'],
+      text: 'One tap and you step into the circle. The hammer swings, you spin by yourself. Tap again as you come round to face the field.',
+      warn: 'Too late and it flies out of the sector: red flag.',
+      moment: 'let it fly',
+    },
+    better: 'further',
+    best: 'farthest',
+    people: 'throwers',
+    verb: 'THROWN',
+    finale: 'Rematch in the circle. *Nail the release.*',
+    where: 'in the circle',
+    first: 'throw',
   },
 }
 

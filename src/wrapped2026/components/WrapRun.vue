@@ -21,7 +21,7 @@ import CardBack from './CardBack.vue'
 import { guessFor } from '../wrap/guess'
 import SpotifyDock from './SpotifyDock.vue'
 import WrapOnboarding from './WrapOnboarding.vue'
-import { actionFor, FIELD_RULES, type WrapEvent } from '../wrap/events'
+import { actionFor, fallbackMark, FIELD_RULES, type WrapEvent } from '../wrap/events'
 
 /*
  * The interactive 100m wrap:
@@ -301,7 +301,7 @@ const reactionReveal = computed(() => {
 function judgeField(tapTime: number) {
   if (!wrap || !rules) return
   const T = wrap.race.timeline
-  const sb = Number.parseFloat(props.stats.seasonBest) || (event.style === 'vault' ? 4.5 : event.style === 'tripleJump' ? 13.5 : kind === 'jump' ? 6.5 : 55)
+  const sb = Number.parseFloat(props.stats.seasonBest) || fallbackMark(event.style, kind)
   const scale = rules.scale
   const error = Number.isFinite(tapTime) ? tapTime - T.cross : Infinity
   let grade: string

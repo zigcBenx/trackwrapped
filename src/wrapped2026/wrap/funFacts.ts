@@ -1,4 +1,4 @@
-import { fieldStyleOf } from './events'
+import { fieldStyleOf, isHeight } from './events'
 import { hasGuess } from './guess'
 import { ordinal, type WrapStats } from './stats'
 
@@ -44,11 +44,9 @@ export function funFacts(stats: WrapStats, count = 3): FunFact[] {
   if (field && stats.totalDistance && !hasGuess(stats)) {
     const metres = Math.round(stats.totalDistance)
     const jump = stats.kind === 'jump'
-    const vault = fieldStyleOf(stats.discipline) === 'vault'
+    const vault = isHeight(fieldStyleOf(stats.discipline))
     const quip = vault
-      ? metres > 93
-        ? 'Every bar you cleared, stacked up. Taller than the Statue of Liberty.'
-        : 'Every bar you cleared, stacked up. Taller than a 20-storey block.'
+      ? `Every bar you cleared, stacked up. ${metres >= 93 ? 'Taller than the Statue of Liberty' : metres >= 60 ? 'Taller than a 20-storey block' : metres >= 30 ? 'Taller than a 10-storey block' : 'Taller than a 5-storey block'}.`
       : jump
       ? metres < 100
         ? 'All your jumps end to end. Still shorter than a 100m.'

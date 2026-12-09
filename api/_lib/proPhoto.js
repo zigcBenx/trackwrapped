@@ -49,6 +49,7 @@ function startOf(athlete) {
   if (athlete === 'sprinter' || athlete === 'hurdler') return 'Crouched in the starting blocks in the set position, hips up, ready to go'
   if (athlete === 'middle-distance runner') return 'On the start line, leaning into a standing start'
   if (athlete === 'pole vaulter') return 'At the top of the runway holding the pole, about to start the run-up'
+  if (athlete === 'high jumper') return 'At the start of the curved run-up, eyes on the bar'
   if (athlete === 'jumper') return 'At the top of the runway, rocking forward before the run-up, eyes on the board'
   if (athlete === 'thrower') return 'In the throwing circle, wound up and ready to throw'
   return 'On the start line, ready to go'
@@ -60,6 +61,7 @@ export const STYLE_NAMES = Object.keys(STYLES)
 function athleteFor(discipline) {
   const name = String(discipline ?? '').toLowerCase()
   if (name.includes('vault')) return 'pole vaulter'
+  if (name.includes('high jump')) return 'high jumper'
   if (name.includes('jump')) return 'jumper'
   if (/throw|shot|discus|javelin|hammer/.test(name)) return 'thrower'
   if (/hurdle|mh\b/.test(name)) return 'hurdler'

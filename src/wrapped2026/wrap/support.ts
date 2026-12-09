@@ -1,7 +1,7 @@
 import type { Performance } from '../services/worldAthletics'
 
 /*
- * Who can play yet: sprints, hurdles, the long and triple jump, the vault, the javelin and the discus. Everyone else gets a
+ * Who can play yet: sprints, hurdles, the long, triple and high jump, the vault, and all four throws. Everyone else gets a
  * "coming soon" with a taste of their own season and a way to be told when it's ready.
  */
 
@@ -17,9 +17,12 @@ export const PLAYABLE_DISCIPLINES = [
   '400 Metres Hurdles',
   'Long Jump',
   'Triple Jump',
+  'High Jump',
   'Pole Vault',
   'Javelin Throw',
   'Discus Throw',
+  'Shot Put',
+  'Hammer Throw',
 ]
 
 /** "100 Metres" → "100m", "60 Metres Hurdles" → "60mH", "Long Jump" stays */

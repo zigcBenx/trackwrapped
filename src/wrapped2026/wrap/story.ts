@@ -1,6 +1,6 @@
 import { ordinal, shortDate, type SeasonResult, type WrapStats } from './stats'
 import { SEASON } from '../config/season'
-import { FIELD_RULES, fieldRulesFor, type EventKind } from './events'
+import { fieldRulesFor, type EventKind } from './events'
 import { hasGuess } from './guess'
 
 /*
@@ -121,12 +121,12 @@ function termsFor(kind: EventKind, discipline?: string): Terms {
     races: 'competitions',
     fastest: rules.best,
     people: rules.people,
-    first: kind === 'jump' ? (rules === FIELD_RULES.vault ? 'vault' : 'jump') : 'throw',
+    first: rules.first,
     finale: rules.finale,
     ghostWhere: 'beside you',
     aheadWord: rules.better,
     better: rules.better,
-    where: rules === FIELD_RULES.discus ? 'in the circle' : rules === FIELD_RULES.vault ? 'at the box' : 'on the runway',
+    where: rules.where,
   }
 }
 

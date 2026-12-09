@@ -1,5 +1,5 @@
 import { SEASON } from '../config/season'
-import { fieldStyleOf } from './events'
+import { fallbackMark, fieldStyleOf, isHeight } from './events'
 import type { WrapStats } from './stats'
 
 /*
@@ -80,9 +80,10 @@ export function guessFor(stats: WrapStats): Guess | null {
   }
 
   const metres = stats.totalDistance!
-  const vault = fieldStyleOf(stats.discipline) === 'vault'
+  const style = fieldStyleOf(stats.discipline)
+  const vault = isHeight(style)
   const jump = stats.kind === 'jump'
-  const perComp = markValue(stats.seasonBest) ?? (vault ? 4.5 : jump ? 6.5 : 50)
+  const perComp = markValue(stats.seasonBest) ?? fallbackMark(style, stats.kind ?? 'throw')
   const max = range(perComp, metres)
   const line = vault
     ? metres >= 93
