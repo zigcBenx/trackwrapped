@@ -71,6 +71,10 @@ const captionWords = computed(() => {
   return words
 })
 const dipPrompt = ref(false)
+/** The steeplechase's bell-lap water jump: "Jump!" while it's coming, a splash if you miss it (just for fun) */
+const waterPrompt = ref(false)
+const splashed = ref(false)
+let waterState: 'waiting' | 'leapt' | 'fell' | 'done' = 'waiting'
 const gunFlash = ref(false)
 const result = ref<{ title: string; detail: string; won: boolean } | null>(null)
 /** `kind` is a classic card's kind, or "poster-07" for the photo posters */
@@ -671,9 +675,37 @@ function onTap(event: PointerEvent) {
       if (waiting.value) advance()
       break
     case 'dip':
+      if (waterPrompt.value) {
+        clearWater()
+        break
+      }
       if (t >= T.cross - 0.5) judgeDip(t)
       break
   }
+}
+
+/** Tapped in time: over the barrier and the water in one leap */
+function clearWater() {
+  wrap?.race.waterJump?.setFall(false)
+  waterState = 'leapt'
+  waterPrompt.value = false
+  audio.whoosh()
+  vibrate(30)
+}
+
+/** No tap: in you go. Doesn't count for anything, the race goes on. */
+function missWater() {
+  wrap?.race.waterJump?.setFall(true)
+  waterState = 'fell'
+  waterPrompt.value = false
+}
+
+/** The moment you hit the water */
+function splash() {
+  splashed.value = true
+  audio.splash()
+  vibrate([60, 40, 140])
+  cue(1700, () => (splashed.value = false))
 }
 
 /** Onboarding asks for the camera in context, then lets it go again until the race */
@@ -792,7 +824,28 @@ function onFrame(t: number) {
   if (photo.active && (phase.value === 'dip' || phase.value === 'finish') && t >= T.cross - 0.45 && !photo.captured) photo.sample()
 
   if (phase.value === 'dip') {
-    if (t < T.cross - 0.45) player.setRate(1)
+    const water = wrap.race.waterJump
+    // Already past it when the last story stop let go: it's cleared without asking
+    if (water && waterState === 'waiting' && !waterPrompt.value && t > water.at - 0.3) {
+      water.setFall(false)
+      waterState = 'done'
+    }
+    if (water && waterState === 'waiting' && t >= water.at - 0.55) {
+      if (t < water.at + 0.04) {
+        player.setRate(0.32)
+        if (!waterPrompt.value) waterPrompt.value = true
+      } else missWater()
+    } else if (water && waterState === 'leapt' && t < water.leapUntil) {
+      // Over it in slow motion: the barrier underfoot, the water under you
+      player.setRate(0.4)
+    } else if (water && waterState === 'fell' && t < water.fallUntil) {
+      // In you go, slowly enough to see it
+      player.setRate(0.24)
+      if (t >= water.splashAt && !splashed.value) splash()
+    } else if (t < T.cross - 0.45) {
+      if (waterState === 'leapt' || waterState === 'fell') waterState = 'done'
+      player.setRate(1)
+    }
     else if (t < T.cross + 0.25) {
       player.setRate(0.3)
       dipPrompt.value = !dipped
@@ -1002,6 +1055,8 @@ onBeforeUnmount(() => {
       <p>Tap to skip</p>
     </div>
     <p v-if="dipPrompt" class="dip">{{ action.cue }}</p>
+    <p v-if="waterPrompt" class="dip">Jump!</p>
+    <div v-if="splashed" class="splash-screen" aria-hidden="true"><p>Splash!</p></div>
 
     <div ref="resultEl" class="result" :class="{ won: result?.won }">
       <p class="eyebrow-text">{{ kind === 'run' ? 'Photo finish' : 'The measurement' }}</p>
@@ -1358,8 +1413,8 @@ p {
 
 .lap-board {
   position: absolute;
-  /* Under the partner's badge and the progress bar */
-  top: max(84px, calc(env(safe-area-inset-top) + 72px));
+  /* Under the partner's badge and the reaction pill */
+  top: max(120px, calc(env(safe-area-inset-top) + 108px));
   left: 50%;
   transform: translateX(-50%);
   padding: 7px 16px;
@@ -1393,7 +1448,8 @@ p {
 
 .reaction-pill {
   position: absolute;
-  top: max(30px, calc(env(safe-area-inset-top) + 16px));
+  /* Under the partner's badge */
+  top: max(80px, calc(env(safe-area-inset-top) + 68px));
   left: 16px;
   padding: 6px 12px;
   font-size: 0.7rem;
@@ -1604,6 +1660,43 @@ p {
   text-shadow: 0 0 40px rgba(125, 255, 30, 0.8);
   pointer-events: none;
   animation: pulse 0.3s ease-in-out infinite;
+}
+
+.splash-screen {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 70%, rgba(40, 150, 255, 0.45), rgba(10, 60, 140, 0.25) 60%, transparent 85%);
+  animation: splash-fade 1.6s ease-out both;
+}
+
+.splash-screen p {
+  margin: 0 0 18vh;
+  font-size: clamp(3.4rem, 20vw, 8rem);
+  font-weight: 900;
+  font-stretch: 112%;
+  text-transform: uppercase;
+  color: #8fd8ff;
+  text-shadow: 0 0 36px rgba(60, 170, 255, 0.9);
+  animation: splash-pop 0.5s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+}
+
+@keyframes splash-fade {
+  60% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes splash-pop {
+  from {
+    transform: scale(1.6) rotate(-6deg);
+    opacity: 0;
+  }
 }
 
 .result {

@@ -511,6 +511,14 @@ export function createStadiumAudio() {
       }
     },
 
+    /** Into the water jump: a heavy splash and some bubbles */
+    splash() {
+      const t = now()
+      noiseBurst(t, 0.55, 'lowpass', 900, 0.5)
+      noiseBurst(t + 0.02, 0.3, 'bandpass', 2200, 0.25, 0.8)
+      for (let i = 0; i < 6; i++) tone(t + 0.18 + i * 0.07, 300 + ((i * 137) % 500), 0.09, 0.05, 'sine', 900 + ((i * 211) % 600))
+    },
+
     /** A short bright confirmation, e.g. a stat appearing */
     ping() {
       const t = now()
