@@ -1,4 +1,5 @@
 import type { HurdleSpec } from '../intro/scenes/race'
+import { seniorEvent } from './support'
 
 /*
  * Every event the wrap can stage, keyed by the short discipline label the wrap API returns.
@@ -12,6 +13,12 @@ export type EventKind = 'run' | 'jump' | 'throw'
 /** Which scene stages a jump or a throw */
 export type FieldStyle = 'longJump' | 'tripleJump' | 'highJump' | 'vault' | 'javelin' | 'discus' | 'shot' | 'hammer'
 
+/** The steeplechase: barriers every lap, one of them the water jump */
+export interface SteepleSpec {
+  /** Barrier height, metres */
+  height: number
+}
+
 export interface WrapEvent {
   /** Short label, as the API returns it: "100m", "400mH", "Long Jump" */
   key: string
@@ -24,15 +31,36 @@ export interface WrapEvent {
   distance: number
   bend?: boolean
   hurdles?: HurdleSpec
+  steeple?: SteepleSpec
   /** Seconds of race time from the gun (or the first stride) to the line, the board or the release */
   runTime: number
+}
+
+/** Past one lap: the early laps fly by, the last one's run for real (see the race scene) */
+export const isDistance = (event: Pick<WrapEvent, 'kind' | 'distance'>) => event.kind === 'run' && event.distance > 400
+
+/**
+ * Metres in a running event's label: "800m" → 800, "10,000m" → 10000, "One Mile" → 1609, "60mH" → 60.
+ * Null when there's no distance in it.
+ */
+export function metresOf(label: string | null | undefined) {
+  const name = String(label ?? '')
+  if (/mile/i.test(name)) return /two|2/i.test(name) ? 3219 : 1609
+  const match = /^(\d{1,3}(?:,\d{3})+|\d+)/.exec(name.trim())
+  return match ? Number(match[1]!.replace(/,/g, '')) : null
+}
+
+/** A distance race: compressed so the last lap is about six seconds, and the laps before it fly */
+function distanceRace(key: string, title: string, distance: number, runTime: number, steeple?: SteepleSpec): WrapEvent {
+  return { key, kind: 'run', title, distance, bend: true, runTime, ...(steeple ? { steeple } : {}) }
 }
 
 const hurdles = (count: number, first: number, spacing: number, height: number): HurdleSpec => ({ count, first, spacing, height })
 
 export function eventFor(discipline: string, sex: 'M' | 'W' | null | undefined): WrapEvent | null {
   const women = sex === 'W'
-  switch (discipline) {
+  // Youth and junior events play as the senior one ("Shot Put (5kg)", "110mH (91.4cm)")
+  switch (seniorEvent(discipline)) {
     case '60m':
       return { key: '60m', kind: 'run', title: '60M', distance: 60, runTime: 3.0 }
     case '100m':
@@ -69,6 +97,30 @@ export function eventFor(discipline: string, sex: 'M' | 'W' | null | undefined):
     case 'Triple Jump':
       // The long jump's runway, with the board far back: hop, step and jump come after the one tap
       return { key: 'Triple Jump', kind: 'jump', style: 'tripleJump', title: 'TRIPLE JUMP', distance: 48, runTime: 3.2 }
+    case '600m':
+      return distanceRace('600m', '600M', 600, 8.0)
+    case '800m':
+      return distanceRace('800m', '800M', 800, 8.6)
+    case '1000m':
+      return distanceRace('1000m', '1000M', 1000, 9.2)
+    case '1500m':
+      return distanceRace('1500m', '1500M', 1500, 10.0)
+    case 'One Mile':
+    case 'Mile':
+      return distanceRace('Mile', 'THE MILE', 1609, 10.0)
+    case '2000m':
+      return distanceRace('2000m', '2000M', 2000, 10.4)
+    case '3000m':
+      return distanceRace('3000m', '3000M', 3000, 11.0)
+    case '5000m':
+      return distanceRace('5000m', '5000M', 5000, 12.0)
+    case '10,000m':
+    case '10000m':
+      return distanceRace('10,000m', '10,000M', 10000, 13.0)
+    case '3000m Steeplechase':
+      return distanceRace('3000m Steeplechase', 'STEEPLE', 3000, 12.0, { height: women ? 0.762 : 0.914 })
+    case '2000m Steeplechase':
+      return distanceRace('2000m Steeplechase', 'STEEPLE', 2000, 11.4, { height: women ? 0.762 : 0.914 })
     case 'High Jump':
       // The run-up (longer than a real one, for the story stops), the takeoff a stride from the bar,
       // then the flop over it

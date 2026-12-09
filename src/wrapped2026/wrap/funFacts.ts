@@ -19,7 +19,8 @@ const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 
 /** "100m" → 100, "60mH" → 60; relays and field events → null */
 function metres(discipline: string) {
   if (/x/i.test(discipline)) return null
-  const match = /^(\d+(?:[.,]\d+)?)\s*(k?m)/i.exec(discipline.replace(/\s+/g, ''))
+  // "10,000m": the comma groups thousands
+  const match = /^(\d+(?:[.,]\d+)?)\s*(k?m)/i.exec(discipline.replace(/\s+/g, '').replace(/(\d),(\d{3})/g, '$1$2'))
   if (!match) return null
   const value = Number.parseFloat(match[1]!.replace(',', '.'))
   return match[2]!.toLowerCase() === 'km' ? value * 1000 : value

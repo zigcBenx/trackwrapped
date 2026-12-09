@@ -190,7 +190,13 @@ export function createPhotoFinish() {
       ctx.fillStyle = '#000'
       ctx.fillRect(0, rulerY, W, bottom)
       ctx.fillStyle = 'rgba(255,255,255,0.8)'
-      const base = Number.parseFloat(labels.mark)
+      // "10.85", or "1:52.34" past a minute (the ruler reads the same way)
+      const base = String(labels.mark).split(':').reduce((total, part) => total * 60 + Number.parseFloat(part), 0)
+      const tick = (value: number) => {
+        if (value < 60) return value.toFixed(2)
+        const minutes = Math.floor(value / 60)
+        return `${minutes}:${(value - minutes * 60).toFixed(2).padStart(5, '0')}`
+      }
       for (let k = -2; k <= 7; k++) {
         const x = line - k * 72
         for (let minor = 1; minor < 4; minor++) ctx.fillRect(x + minor * 18, rulerY, 1, 10)
@@ -199,7 +205,7 @@ export function createPhotoFinish() {
           ctx.textAlign = 'center'
           setFont(ctx, k === 0 ? 800 : 600, k === 0 ? 30 : 22, 1, false)
           ctx.fillStyle = k === 0 ? NEON_CSS : 'rgba(255,255,255,0.6)'
-          ctx.fillText((base + k * 0.01).toFixed(2), x, rulerY + 54)
+          ctx.fillText(tick(base + k * 0.01), x, rulerY + 54)
           ctx.fillStyle = 'rgba(255,255,255,0.8)'
         }
       }

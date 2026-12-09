@@ -17,6 +17,19 @@ function shortDiscipline(name) {
     .trim()
 }
 
+/**
+ * The senior event behind a youth or junior one, which plays the same: "Shot Put (5kg)" → "Shot Put",
+ * "110 Metres Hurdles (91.4cm)" → "110 Metres Hurdles"
+ */
+function seniorEvent(name) {
+  return String(name ?? '')
+    .replace(/\s*\([^)]*\)/g, '')
+    .replace(/\s+\d+(?:[.,]\d+)?\s*(?:kg|g|cm)\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+const playable = (name) => PLAYABLE.includes(seniorEvent(name))
+
 const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`
 
 /** "10.88" → 10.88, "1:52.34" → 112.34; null for non-times (DNF, DQ, distances) */
@@ -39,6 +52,17 @@ const PLAYABLE = [
   '100 Metres Hurdles',
   '110 Metres Hurdles',
   '400 Metres Hurdles',
+  '600 Metres',
+  '800 Metres',
+  '1000 Metres',
+  '1500 Metres',
+  'One Mile',
+  '2000 Metres',
+  '3000 Metres',
+  '5000 Metres',
+  '10,000 Metres',
+  '2000 Metres Steeplechase',
+  '3000 Metres Steeplechase',
   'Long Jump',
   'Triple Jump',
   'High Jump',
@@ -238,7 +262,7 @@ export async function getWrap(athleteId, year) {
   // The season is told from that side: runs for a runner, jumps and throws for a field athlete.
   const count = (name) => allResults.filter((r) => r.discipline === name).length
   const preferred = [...new Set(allResults.map((r) => r.discipline))].sort(
-    (a, b) => Number(PLAYABLE.includes(b)) - Number(PLAYABLE.includes(a)) || count(b) - count(a),
+    (a, b) => Number(playable(b)) - Number(playable(a)) || count(b) - count(a),
   )[0]
   const technical = Boolean(allResults.find((r) => r.discipline === preferred)?.isTechnical)
   score = scoring(technical)
@@ -263,7 +287,7 @@ export async function getWrap(athleteId, year) {
       best,
       spread: values.length ? Math.max(...values) - Math.min(...values) : 0,
       spreadPercent: values.length ? ((Math.max(...values) - Math.min(...values)) / Math.min(...values)) * 100 : 0,
-      score: group.length + (outdoorShare > 0.5 ? 0.5 : 0) + (PLAYABLE.includes(name) ? 1000 : 0),
+      score: group.length + (outdoorShare > 0.5 ? 0.5 : 0) + (playable(name) ? 1000 : 0),
     }
   })
   disciplines.sort((a, b) => b.score - a.score)

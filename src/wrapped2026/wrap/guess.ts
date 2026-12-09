@@ -1,5 +1,5 @@
 import { SEASON } from '../config/season'
-import { fallbackMark, fieldStyleOf, isHeight } from './events'
+import { fallbackMark, fieldStyleOf, isHeight, metresOf } from './events'
 import type { WrapStats } from './stats'
 
 /*
@@ -61,7 +61,7 @@ export function guessFor(stats: WrapStats): Guess | null {
 
   if (!field) {
     const total = stats.secondsRaced!
-    const metres = Number.parseInt(stats.discipline, 10)
+    const metres = metresOf(stats.discipline) ?? 0
     const perRace = markValue(stats.seasonBest) ?? (metres > 0 ? metres / 8 : 12)
     const line =
       total < 200

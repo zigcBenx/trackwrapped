@@ -1,6 +1,6 @@
 import { ordinal, shortDate, type SeasonResult, type WrapStats } from './stats'
 import { SEASON } from '../config/season'
-import { fieldRulesFor, type EventKind } from './events'
+import { fieldRulesFor, metresOf, type EventKind } from './events'
 import { hasGuess } from './guess'
 
 /*
@@ -151,7 +151,7 @@ function marginInSpace(margin: number, metresPerSecond: number) {
 
 /** Average speed in an event, for turning time gaps into distance */
 function speedOf(stats: WrapStats, discipline: string) {
-  const metres = Number.parseInt(discipline, 10)
+  const metres = metresOf(discipline)
   const best = stats.bests?.find((b) => b.discipline === discipline)?.mark ?? (discipline === stats.discipline ? stats.seasonBest : null)
   const time = seconds(best)
   return metres && time ? metres / time : 9

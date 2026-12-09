@@ -11,6 +11,10 @@ import { LANE_W, NEON, aimCamera, baseFovFor, createStadium, pointScaleFor, type
  *   → start line, lane numbers (and hurdles) light up → "ON YOUR MARKS" (crouch) → "SET" (hips up, stadium hushes)
  *   → gun: flash, launch → (lean into the bend / clear the hurdles) → slow-motion dip across the finish line
  *   → brake, rise and turn around to look back at the glowing finish → title card
+ *
+ * Past one lap (800m to 10,000m, the steeplechase) it's a standing start on the kerb in lane 1, and the
+ * early laps fly by in a time-lapse; the bell lap runs at the sprint's pace, kick and dip. The
+ * steeplechase has its barriers every lap, one of them the water jump: cleared for real on the last lap.
  */
 
 export interface HurdleSpec {
@@ -32,7 +36,12 @@ export interface RaceOptions {
   startList?: boolean
   /** A pause behind the blocks for the athlete profile, when there's no start-list sweep (bends) */
   profileHold?: boolean
+  /** The steeplechase: barrier height */
+  steeple?: { height: number }
 }
+
+/** Distance races: seconds for the bell lap (the laps before it are a time-lapse) */
+const LAST_LAP_SECONDS = 6.2
 
 const LANES = 8
 const TRACK_W = LANES * LANE_W
@@ -88,15 +97,35 @@ function raceTimeline(o: RaceOptions): RaceTimeline {
  * Camera progress along the track after the gun: explosive start, top speed, a slow-motion
  * dip across the line at exactly `cross`, then braking to a stop `overshoot` past it.
  */
-function buildRun(gun: number, cross: number, from: number, finish: number, overshoot: number, hurdles: number[] = []) {
+function buildRun(gun: number, cross: number, from: number, finish: number, overshoot: number, hurdles: number[] = [], lastLap?: number) {
   const step = 1 / 240
   const tauCross = cross - gun
-  const velocity = (tau: number) => {
+  /**
+   * Distance races: a time-lapse boost from just after the start until the bell, so the laps before
+   * it fly by and the last `lastLap` metres take LAST_LAP_SECONDS at the sprint's pace
+   */
+  const tauBell = lastLap ? Math.max(1.4, tauCross - LAST_LAP_SECONDS) : 0
+  const warp = (tau: number) => (lastLap ? easeInOutCubic(progress(tau, 0.5, 1.2)) * (1 - easeInOutCubic(progress(tau, tauBell - 0.9, tauBell))) : 0)
+  const base = (tau: number) => {
     const accel = easeOutCubic(clamp01(tau / 0.55))
     const slowMotion = 1 - 0.82 * Math.exp(-(((tau - tauCross) / 0.2) ** 2))
     const braking = tau > tauCross ? 1 - easeInOutCubic(progress(tau, tauCross + 0.1, tauCross + 1.35)) : 1
     return accel * slowMotion * braking
   }
+  let boost = 0
+  if (lastLap) {
+    let all = 0
+    let last = 0
+    let boosted = 0
+    for (let tau = step / 2; tau < tauCross; tau += step) {
+      all += base(tau) * step
+      boosted += base(tau) * warp(tau) * step
+      if (tau > tauBell) last += base(tau) * step
+    }
+    const scale = lastLap / Math.max(1e-6, last)
+    boost = Math.max(0, ((finish - from) / scale - all) / Math.max(1e-6, boosted))
+  }
+  const velocity = (tau: number) => base(tau) * (1 + boost * warp(tau))
   /**
    * Over each hurdle the run eases off by half, so the clearance lasts long enough to see (the race
    * is compressed: at full speed a hurdle would pass in a tenth of a second). The race still crosses
@@ -139,6 +168,10 @@ function buildRun(gun: number, cross: number, from: number, finish: number, over
       if (t <= gun) return 0
       const tau = t - gun
       return clamp01(velocity(tau) * (tau <= tauCross ? 1 : after / before))
+    },
+    /** 0..1: how deep in the time-lapse (distance races) */
+    warp(t: number) {
+      return t <= gun ? 0 : warp(t - gun)
     },
   }
 }
@@ -192,6 +225,11 @@ export interface RaceHandle {
   progressAt?(t: number): number
   /** Hurdle races: how a runner at (s, d) is clearing a hurdle, for the holograms running beside you */
   hurdleAt?(s: number, d: number): HurdleMotion
+  /** Distance races: laps left to run at time t (1 on the bell lap, 0 once over the line) */
+  lapsLeftAt?(t: number): number
+  /** Distance races: when the bell goes, and 0..1 how deep in the time-lapse */
+  bellAt?: number
+  warpAt?(t: number): number
 }
 
 /** Clearing a hurdle, each 0..1 (see hurdleMotion in createRace) */
@@ -223,10 +261,17 @@ export interface Station {
 export function createRace(o: RaceOptions): DisciplineScene & { race: RaceHandle } {
   const T = raceTimeline(o)
   const bend = !!o.bend
+  /** More than a lap: the time-lapse, the bell, a standing start on the kerb */
+  const distanceRace = bend && o.distance > 400
   const layout = bend ? ovalLayout(TRACK_W) : straightLayout(TRACK_W, -40, o.distance + 80)
   const finishS = bend ? STRAIGHT_LENGTH : o.distance
-  const startS = bend ? staggeredStarts(layout, o.distance, finishS) : new Array<number>(LANES).fill(0)
   const loop = 2 * STRAIGHT_LENGTH + 2 * Math.PI * BEND_RADIUS
+  // Distance races start together on one line, everyone cutting in to the kerb
+  const startS = distanceRace
+    ? new Array<number>(LANES).fill(walkLane(layout, 0, finishS, -o.distance))
+    : bend
+      ? staggeredStarts(layout, o.distance, finishS)
+      : new Array<number>(LANES).fill(0)
   /** Into the range the ground shader works in, for anything it draws (start lines) */
   const wrapS = (value: number) => {
     let v = value
@@ -234,7 +279,7 @@ export function createRace(o: RaceOptions): DisciplineScene & { race: RaceHandle
     return v
   }
   // On the line between lanes 4 and 5 for the symmetric straight; lane 4 when there are hurdles or a stagger
-  const cameraD = bend || o.hurdles ? (CAMERA_LANE + 0.5) * LANE_W : 4 * LANE_W
+  const cameraD = distanceRace ? runningLine(0) + 0.3 : bend || o.hurdles ? (CAMERA_LANE + 0.5) * LANE_W : 4 * LANE_W
   const setS = startS[CAMERA_LANE]! - 8
   const creepFrom = setS - 2.5
   const loopEnd = 2 * STRAIGHT_LENGTH + Math.PI * BEND_RADIUS
@@ -282,7 +327,7 @@ export function createRace(o: RaceOptions): DisciplineScene & { race: RaceHandle
     finishS,
     towers,
     stands,
-    labels: startS.map((s, lane) => ({ text: String(lane + 1), s: s - 1.6, d: (lane + 0.5) * LANE_W })),
+    labels: distanceRace ? [] : startS.map((s, lane) => ({ text: String(lane + 1), s: s - 1.6, d: (lane + 0.5) * LANE_W })),
     action: { from: setS, to: finishS + OVERSHOOT, cameraD },
     gun: T.gun,
     burst: T.cross,
@@ -336,7 +381,104 @@ export function createRace(o: RaceOptions): DisciplineScene & { race: RaceHandle
     scene.add(hurdleBars, legs, feet)
   }
 
-  const run = buildRun(T.gun, T.cross, setS, finishS, OVERSHOOT, hurdleRows)
+  // ---- The steeplechase: five obstacles a lap (one the water jump), the same spots every lap
+  const steepleRows: Array<{ s: number; water: boolean }> = []
+  let steepleTops: THREE.MeshBasicMaterial | null = null
+  let steepleFrame: THREE.MeshBasicMaterial | null = null
+  let waterMaterial: THREE.MeshBasicMaterial | null = null
+  let steepleBeam: THREE.MeshBasicMaterial | null = null
+  let steepleBands: THREE.CanvasTexture | null = null
+  const steepleGroup = new THREE.Group()
+  if (o.steeple) {
+    const height = o.steeple.height
+    const BARRIER_W = 3.9
+    // Water on the last bend, then the home straight, the first bend, the back straight twice
+    const spots = [
+      { s: -40, water: true },
+      { s: 40, water: false },
+      { s: 130, water: false },
+      { s: 215, water: false },
+      { s: 262, water: false },
+    ]
+    // Each spot, every lap it comes round, from a little after the start to the finish
+    for (const spot of spots) {
+      for (let k = -40; k <= 2; k++) {
+        const at = spot.s + k * loop
+        if (at > setS + 60 && at < finishS - 4) steepleRows.push({ s: at, water: spot.water })
+      }
+    }
+    steepleRows.sort((a, b) => a.s - b.s)
+    steepleTops = new THREE.MeshBasicMaterial({ color: 0x000000 })
+    steepleFrame = new THREE.MeshBasicMaterial({ color: 0x000000 })
+    // The beam: white with dark bands, as the real ones are painted, so it reads from down the track
+    const bands = document.createElement('canvas')
+    bands.width = 256
+    bands.height = 8
+    const paint = bands.getContext('2d')!
+    for (let i = 0; i < 8; i++) {
+      paint.fillStyle = i % 2 ? '#1a1a1a' : '#ffffff'
+      paint.fillRect(i * 32, 0, 32, 8)
+    }
+    steepleBands = new THREE.CanvasTexture(bands)
+    steepleBands.colorSpace = THREE.SRGBColorSpace
+    steepleBeam = new THREE.MeshBasicMaterial({ color: 0x000000, map: steepleBands })
+    waterMaterial = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.9, depthWrite: false })
+    const beam = new THREE.BoxGeometry(BARRIER_W, 0.127, 0.127)
+    const top = new THREE.BoxGeometry(BARRIER_W, 0.045, 0.14)
+    const leg = new THREE.BoxGeometry(0.06, height, 0.06)
+    const foot = new THREE.BoxGeometry(0.06, 0.04, 0.9)
+    const pool = new THREE.PlaneGeometry(BARRIER_W, 3.66)
+    pool.rotateX(-Math.PI / 2)
+    hurdleGeometries.push(beam, top, leg, foot, pool)
+    for (const spot of spots) {
+      const p = layout.at(spot.s, BARRIER_W / 2)
+      const yaw = Math.atan2(-p.fx, -p.fz)
+      const add = (geometry: THREE.BufferGeometry, material: THREE.Material, s: number, d: number, y: number) => {
+        const q = layout.at(s, d)
+        const mesh = new THREE.Mesh(geometry, material)
+        mesh.position.set(q.x, y, q.z)
+        mesh.rotation.y = yaw
+        steepleGroup.add(mesh)
+      }
+      add(beam, steepleBeam!, spot.s, BARRIER_W / 2, height - 0.0635)
+      add(top, steepleTops, spot.s, BARRIER_W / 2, height + 0.022)
+      for (const d of [0.05, BARRIER_W / 2, BARRIER_W - 0.05]) {
+        add(leg, steepleFrame, spot.s, d, height / 2)
+        add(foot, steepleFrame, spot.s, d, 0.02)
+      }
+      if (spot.water) add(pool, waterMaterial, spot.s + 0.2 + 1.83, BARRIER_W / 2, 0.02)
+    }
+    scene.add(steepleGroup)
+  }
+  /** Over a barrier: take off and land a little further out than a hurdle; the water a long leap past it */
+  const STEEPLE_TAKEOFF = 1.7
+  const STEEPLE_LANDING = 1.3
+  const WATER_LANDING = 3.1
+  function steepleMotion(s: number): HurdleMotion & { splash: number } {
+    const motion = { attack: 0, lift: 0, over: 0, land: 0, splash: 0 }
+    for (const row of steepleRows) {
+      if (Math.abs(s - row.s) > 12) continue
+      const landing = row.water ? WATER_LANDING : STEEPLE_LANDING
+      const u = (s - (row.s - STEEPLE_TAKEOFF)) / (STEEPLE_TAKEOFF + landing)
+      if (u > 0 && u < 1) {
+        // Up onto the water barrier (a foot on top) and a long leap off it
+        motion.lift = Math.max(motion.lift, 4 * u * (1 - u) * (row.water ? 1.5 : 0.9))
+        motion.over = Math.max(motion.over, Math.sin(Math.PI * u))
+      }
+      motion.attack = Math.max(motion.attack, easeInOutCubic(progress(s, row.s - 7, row.s - STEEPLE_TAKEOFF)) * (1 - easeInOutCubic(progress(s, row.s + landing, row.s + landing + 1.8))))
+      const after = s - (row.s + landing)
+      if (after > 0 && after < 2.5) {
+        motion.land = Math.max(motion.land, Math.exp(-after * (row.water ? 2.5 : 4)))
+        if (row.water) motion.splash = Math.max(motion.splash, Math.exp(-after * 1.6))
+      }
+    }
+    return motion
+  }
+  /** The bell lap's obstacles slow the run over them, as the hurdles do (the time-lapse ones fly past) */
+  const lastLapRows = steepleRows.filter((row) => row.s > finishS - loop).map((row) => row.s)
+
+  const run = buildRun(T.gun, T.cross, setS, finishS, OVERSHOOT, o.steeple ? lastLapRows : hurdleRows, distanceRace ? Math.min(o.distance, loop) : undefined)
+  const bellAt = distanceRace && o.distance > loop ? timeAtS(finishS - loop) : undefined
 
   /**
    * Clearing a hurdle at row positions `rows`, by where you are (s):
@@ -362,6 +504,7 @@ export function createRace(o: RaceOptions): DisciplineScene & { race: RaceHandle
   }
   /** The same, for a runner at sideways position d (each lane has its own marks round a bend) */
   function hurdleAt(s: number, d: number): HurdleMotion {
+    if (steepleRows.length) return steepleMotion(s)
     if (!hurdleMarks.length) return { attack: 0, lift: 0, over: 0, land: 0 }
     const lane = Math.max(0, Math.min(LANES - 1, Math.floor(d / LANE_W)))
     return hurdleMotion(s, hurdleMarks.map((marks) => marks[lane]!))
@@ -404,6 +547,19 @@ export function createRace(o: RaceOptions): DisciplineScene & { race: RaceHandle
       hurdleFrameMaterial.color.setRGB(0.05 * flood, 0.06 * flood, 0.055 * flood)
     }
 
+    let splash = 0
+    if (steepleTops && steepleFrame && waterMaterial) {
+      const level = ignite(t, T.lanes + 1.0, 13, 0.2)
+      steepleTops.color.copy(NEON).multiplyScalar(level * 1.1)
+      const flood = stadium.ground.uFlood.value
+      steepleFrame.color.setRGB(0.07 * flood, 0.08 * flood, 0.07 * flood)
+      steepleBeam?.color.setScalar(0.15 + 0.6 * flood)
+      if (t > T.gun) splash = steepleMotion(run.s(t)).splash * (1 - run.warp(t))
+      // Dark water with a neon-blue sheen, rippling; it flares as you land in it
+      const ripple = 0.85 + 0.15 * Math.sin(t * 5.3) * Math.sin(t * 3.1)
+      waterMaterial.color.setRGB(0.04, 0.26, 0.42).multiplyScalar((0.25 + 0.55 * flood) * ripple * (1 + splash * 1.1))
+    }
+
     // ---- Camera
     let s: number
     let y: number
@@ -420,10 +576,17 @@ export function createRace(o: RaceOptions): DisciplineScene & { race: RaceHandle
 
     if (t < T.gun) {
       s = lerp(creepFrom, setS, easeOutCubic(progress(t, 0, T.gun)))
-      // Crouch into the blocks on "marks", hips up on "set"
-      y = lerp(2.6, 1.0, easeInOutCubic(progress(t, T.marks, T.marks + 0.9)))
-      y = lerp(y, 1.35, easeInOutCubic(progress(t, T.set, T.set + 0.45)))
-      lookY = y * 0.5
+      if (distanceRace) {
+        // A standing start: up to the line, then a lean forward on "marks"
+        y = lerp(2.6, 1.68, easeInOutCubic(progress(t, T.marks, T.marks + 0.9)))
+        y = lerp(y, 1.52, easeInOutCubic(progress(t, T.set, T.set + 0.45)))
+        lookY = y * 0.7
+      } else {
+        // Crouch into the blocks on "marks", hips up on "set"
+        y = lerp(2.6, 1.0, easeInOutCubic(progress(t, T.marks, T.marks + 0.9)))
+        y = lerp(y, 1.35, easeInOutCubic(progress(t, T.set, T.set + 0.45)))
+        lookY = y * 0.5
+      }
       if (T.sweep) {
         // Broadcast shot: glide in behind the start line and track across lanes 1 → 8,
         // resting on the athlete's own lane on the way, pushed in on their plate
@@ -442,12 +605,15 @@ export function createRace(o: RaceOptions): DisciplineScene & { race: RaceHandle
     } else {
       s = run.s(t)
       speed = run.speed(t)
-      const hurdle = hurdleMotion(s)
+      // In the time-lapse the barriers flash past: no clearing them
+      const calm = 1 - run.warp(t)
+      const raw = o.steeple ? steepleMotion(s) : hurdleMotion(s)
+      const hurdle = { attack: raw.attack * calm, lift: raw.lift * calm, over: raw.over * calm, land: raw.land * calm }
       // The dip: throw the torso at the line, peaking just before the line passes underneath
       dip = Math.exp(-(((t - T.cross + 0.04) / 0.17) ** 2))
       const rise = easeInOutCubic(progress(t, T.cross + 0.25, T.cross + 1.6))
       // Over a hurdle: up off the takeoff, eyes down so the bar passes right underneath, a jolt on landing
-      y = lerp(1.35, 1.05, easeOutCubic(progress(t, T.gun, T.gun + 0.5))) + hurdle.lift * 0.6 - hurdle.land * 0.07 - dip * 0.38 + rise * 2.3
+      y = lerp(distanceRace ? 1.52 : 1.35, 1.05, easeOutCubic(progress(t, T.gun, T.gun + 0.5))) + hurdle.lift * 0.6 - hurdle.land * 0.07 - splash * 0.12 - dip * 0.38 + rise * 2.3
       lookY = lerp(0.6, 1.0, rise) - dip * 13 - hurdle.attack * 0.35 - hurdle.over * 0.9
       lookAhead = lerp(lerp(bend ? 28 : 55, 14, hurdle.over), 40, rise)
       landing = hurdle.land
@@ -518,7 +684,14 @@ export function createRace(o: RaceOptions): DisciplineScene & { race: RaceHandle
       timeAtS,
       startS: startS[CAMERA_LANE]!,
       stands,
-      ...(o.hurdles ? { hurdleAt } : {}),
+      ...(o.hurdles || o.steeple ? { hurdleAt } : {}),
+      ...(distanceRace
+        ? {
+            lapsLeftAt: (t: number) => (t >= T.cross ? 0 : Math.max(1, Math.ceil((finishS - run.s(t) - 0.5) / loop))),
+            bellAt,
+            warpAt: (t: number) => run.warp(t),
+          }
+        : {}),
     },
     scene,
     camera,
@@ -539,6 +712,11 @@ export function createRace(o: RaceOptions): DisciplineScene & { race: RaceHandle
       if (hurdleBars) (hurdleBars.material as THREE.Material).dispose()
       hurdleFrameMaterial?.dispose()
       for (const geometry of hurdleGeometries) geometry.dispose()
+      steepleTops?.dispose()
+      steepleBeam?.dispose()
+      steepleBands?.dispose()
+      steepleFrame?.dispose()
+      waterMaterial?.dispose()
     },
   }
 }

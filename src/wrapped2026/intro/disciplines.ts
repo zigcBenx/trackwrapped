@@ -32,6 +32,16 @@ const INTROS: Record<string, DisciplineIntro> = {
     create: () => createRace({ distance: 100, hurdles: WOMEN_HURDLES }),
   },
   'long-jump': { label: 'LONG\nJUMP', tagline: 'One leap. One whole season.', create: createLongJump },
+  '1500m': {
+    label: '1500M',
+    tagline: 'Three and three-quarter laps. One whole season.',
+    create: () => createRace({ distance: 1500, bend: true, runTime: 10, profileHold: true }),
+  },
+  steeple: {
+    label: 'STEEPLE',
+    tagline: 'Seven water jumps. One whole season.',
+    create: () => createRace({ distance: 3000, bend: true, runTime: 12, profileHold: true, steeple: { height: 0.914 } }),
+  },
 }
 
 const ALIASES: Record<string, string> = {

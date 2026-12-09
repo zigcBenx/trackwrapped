@@ -1,7 +1,8 @@
 import type { Performance } from '../services/worldAthletics'
 
 /*
- * Who can play yet: sprints, hurdles, the long, triple and high jump, the vault, and all four throws. Everyone else gets a
+ * Who can play yet: sprints, hurdles, middle and long distance on the track, the steeplechase, the long,
+ * triple and high jump, the vault, and all four throws. Everyone else gets a
  * "coming soon" with a taste of their own season and a way to be told when it's ready.
  */
 
@@ -15,6 +16,17 @@ export const PLAYABLE_DISCIPLINES = [
   '100 Metres Hurdles',
   '110 Metres Hurdles',
   '400 Metres Hurdles',
+  '600 Metres',
+  '800 Metres',
+  '1000 Metres',
+  '1500 Metres',
+  'One Mile',
+  '2000 Metres',
+  '3000 Metres',
+  '5000 Metres',
+  '10,000 Metres',
+  '2000 Metres Steeplechase',
+  '3000 Metres Steeplechase',
   'Long Jump',
   'Triple Jump',
   'High Jump',
@@ -24,6 +36,19 @@ export const PLAYABLE_DISCIPLINES = [
   'Shot Put',
   'Hammer Throw',
 ]
+
+/**
+ * The senior event behind a youth or junior one, which plays the same: "Shot Put (5kg)" → "Shot Put",
+ * "110mH (91.4cm)" → "110mH"
+ */
+export function seniorEvent(name: string) {
+  return name
+    .replace(/\s*\([^)]*\)/g, '')
+    .replace(/\s+\d+(?:[.,]\d+)?\s*(?:kg|g|cm)\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+const isPlayable = (name: string) => PLAYABLE_DISCIPLINES.includes(seniorEvent(name))
 
 /** "100 Metres" → "100m", "60 Metres Hurdles" → "60mH", "Long Jump" stays */
 export function shortDiscipline(name: string) {
@@ -70,9 +95,9 @@ export function checkSeason(all: Performance[]): SeasonCheck {
   }
   return {
     empty: results.length === 0,
-    playable: results.some((r) => PLAYABLE_DISCIPLINES.includes(r.discipline)),
+    playable: results.some((r) => isPlayable(r.discipline)),
     playableLabel: (() => {
-      const playable = [...groups.entries()].filter(([name]) => PLAYABLE_DISCIPLINES.includes(name)).sort((a, b) => b[1].length - a[1].length)[0]
+      const playable = [...groups.entries()].filter(([name]) => isPlayable(name)).sort((a, b) => b[1].length - a[1].length)[0]
       return playable ? shortDiscipline(playable[0]) : null
     })(),
     main: main?.[0] ?? null,

@@ -501,6 +501,16 @@ export function createStadiumAudio() {
       tone(t + 0.03, 1980, 0.4, 0.06, 'sine')
     },
 
+    /** The bell for the last lap: a bright brass clang, rung three times */
+    bell() {
+      const t = now()
+      for (let k = 0; k < 3; k++) {
+        const at = t + k * 0.34
+        ;[1, 2.76, 5.4, 8.93].forEach((ratio, i) => tone(at, 760 * ratio, 1.4 - i * 0.25, 0.16 / (i + 1), 'sine'))
+        noiseBurst(at, 0.03, 'highpass', 5000, 0.06)
+      }
+    },
+
     /** A short bright confirmation, e.g. a stat appearing */
     ping() {
       const t = now()

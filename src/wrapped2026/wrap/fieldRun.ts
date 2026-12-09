@@ -21,8 +21,10 @@ import type { WrapStats } from './stats'
  *               you look down on the bar from above, then fall back onto the mat and watch it.
  *   Javelin:    the javelin in your hand on the run-up, then a chase camera through the sky over the
  *               sector, and the javelin sticking into the turf at your mark.
- *   High jump:  a short run-up leaning into the curve, eyes on the bar; the takeoff, then the flop:
- *               up and over on your back, the sky, then the bar above you as you land on the mat.
+ *   High jump:  the J: straight down the apron, the bar off to your left, then the last strides on a
+ *               curve, leaning in, so you take off nearly parallel to the bar. Off the ground you turn
+ *               your back to it and go over head first, face to the sky, back arched; the chin tucks,
+ *               and you land on your shoulders on the mat, looking up at the bar.
  *   Discus:     a few steps into the circle, a turn to face the back, the wind-up pose, then a slow
  *               turn and a half with a story stop at each stage of it (tap as you come round to face
  *               the field), then the discus chased through the sky.
@@ -114,15 +116,31 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
   /** Runway events sit in a narrow strip of stadium; throws need the whole infield */
   const narrow = pitJump || barJump
   const LINE = START + event.distance
-  const lanes = narrow ? 1 : 3
+  // The high jump's apron is wide: you run down its right side, the bar and the mat stand to the left
+  const lanes = highJump ? 6 : narrow ? 1 : 3
   const width = lanes * LANE_W
-  const centre = width / 2
+  const centre = highJump ? width - 1.5 : width / 2
   const layout = straightLayout(width, -40, narrow ? 140 : 220)
 
   // Pole vault: you take off a pole's length before the box; the bar stands just beyond it.
   // High jump: you take off at the line, a long stride short of the bar.
   const TAKE = vault ? LINE - 3.7 : LINE
   const BAR_S = vault ? LINE + 0.6 : LINE + 0.85
+  // High jump, the J: the bar's middle stands SIDE to the left of the straight. The curve (radius
+  // HJ_R) turns you HJ_TURN to the left, so you take off HJ_GAP short of the bar, a metre right of
+  // its middle, running across it more than at it; the flight carries you over its middle.
+  const HJ_SIDE = 4.5
+  const HJ_TURN = 1.0
+  const HJ_GAP = 0.9
+  const HJ_OFF = 1.0
+  const barD = highJump ? centre - HJ_SIDE : centre
+  const HJ_R = (HJ_SIDE - HJ_OFF) / (1 - Math.cos(HJ_TURN))
+  const HJ_TAKE_S = BAR_S - HJ_GAP
+  const HJ_CURVE_S = HJ_TAKE_S - HJ_R * Math.sin(HJ_TURN)
+  /** Metres of flight along the takeoff line, to the landing on the mat */
+  const HJ_FLIGHT = 2.9
+  /** How far through the flight you're over the bar */
+  const HJ_OVER = HJ_GAP / Math.cos(HJ_TURN) / HJ_FLIGHT
   // The circle: you stop at the back of it and travel across it as you spin
   const BACK = LINE - CIRCLE_R * 0.68
   const ACROSS = CIRCLE_R * 1.28
@@ -148,8 +166,8 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
   const lastTurn = cross - 0.45
   // Pole vault: up the pole to the top of the swing, a moment over the bar, then the fall.
   // High jump: up and over, quicker
-  const apex = cross + (highJump ? 0.5 : 0.95)
-  const hang = apex + (highJump ? 0.45 : 0.5)
+  const apex = cross + (highJump ? HJ_OVER * flight : 0.95)
+  const hang = apex + (highJump ? 0.25 : 0.5)
   const release = cross + 0.78
   const T: RaceTimeline & { land: number } = {
     flood: 0.6,
@@ -182,7 +200,7 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
   ])
   towers.push({ s: LINE + (narrow ? 35 : 110), d: -12, bank: 0 }, { s: LINE + (narrow ? 35 : 110), d: width + 12, bank: 0 })
 
-  const standGap = narrow ? 9 : 34
+  const standGap = highJump ? 11 : narrow ? 9 : 34
   const stands = [
     { from: -50, to: LINE + (narrow ? 180 : 160), inner: -standGap, outer: -standGap - 27 },
     { from: -50, to: LINE + (narrow ? 180 : 160), inner: width + standGap, outer: width + standGap + 27 },
@@ -214,7 +232,8 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
     layout,
     lanes,
     lineFrom: START - 14,
-    lineTo: pitJump ? PIT_START : barJump ? LINE - 1 : circle ? LINE - 3.6 : LINE,
+    // (The high jump's apron has no lanes)
+    lineTo: highJump ? START - 14 : pitJump ? PIT_START : barJump ? LINE - 1 : circle ? LINE - 3.6 : LINE,
     finishS: javelinThrow ? LINE : undefined,
     towers,
     stands,
@@ -305,7 +324,7 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
   disposables.push(trailGeometry, trailMaterial)
 
   // ---- The vault: box, uprights, bar, mat, and the pole (the high jump: no box, no pole)
-  const vaultRig = barJump ? createVaultRig(scene, layout, vault ? { box: LINE, barS: BAR_S, centre } : { barS: BAR_S, centre, high: true }) : null
+  const vaultRig = barJump ? createVaultRig(scene, layout, vault ? { box: LINE, barS: BAR_S, centre } : { barS: BAR_S, centre: barD, high: true }) : null
   const matTop = vaultRig?.matTop ?? 0.8
   if (vaultRig) disposables.push(vaultRig)
   // Longer poles for higher bars
@@ -435,35 +454,46 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
   const runEnd = vault ? TAKE : circle ? BACK : LINE
   const span = runEnd - RUN_FROM
 
+  /** High jump, the run-up: down the straight, then round the curve. Where you are, and which way you face. */
+  const HJ_STRAIGHT = HJ_CURVE_S - RUN_FROM
+  const HJ_RUN = HJ_STRAIGHT + HJ_R * HJ_TURN
+  function approach(t: number) {
+    const u = clamp01((t - gun) / (cross - gun))
+    const along = HJ_RUN * (0.3 * u + 0.7 * u * u)
+    if (along <= HJ_STRAIGHT) return { s: RUN_FROM + along, d: centre, heading: 0 }
+    const a = (along - HJ_STRAIGHT) / HJ_R
+    return { s: HJ_CURVE_S + HJ_R * Math.sin(a), d: centre - HJ_R * (1 - Math.cos(a)), heading: a }
+  }
+  /** High jump, the flight: on along the takeoff line, up over the bar, down onto the mat */
+  function flopPath(t: number) {
+    const top = vaultApexY()
+    const u = progress(t, cross, land)
+    const travel = HJ_FLIGHT * (u + 0.04 * easeOutCubic(progress(t, land, land + 0.4)))
+    const s = HJ_TAKE_S + Math.cos(HJ_TURN) * travel
+    const d = barD + HJ_OFF - Math.sin(HJ_TURN) * travel
+    const bounce = t > land ? Math.exp(-(t - land) * 6) * Math.sin((t - land) * 18) * 0.1 : 0
+    const y = u <= HJ_OVER ? lerp(1.55, top, easeOutCubic(u / HJ_OVER)) : lerp(top, matTop + 0.25, easeInQuad((u - HJ_OVER) / (1 - HJ_OVER))) + bounce
+    return { s, y, d }
+  }
+
   /** Pole vault after the plant (the high jump after the takeoff): up to the top, over the bar, down onto the mat */
   function vaultPath(t: number) {
+    if (highJump) return flopPath(t)
     const top = vaultApexY()
     if (t <= apex) {
       const u = progress(t, cross, apex)
-      // The high jump rises fast off the ground, then slows over the bar
-      const rise = highJump ? easeOutCubic(u) : easeInOutCubic(u)
-      return { s: lerp(TAKE, BAR_S - 0.2, 1 - (1 - u) * (1 - u)), y: lerp(1.55, top, rise), d: centre }
-    }
-    if (highJump && t <= hang) {
-      // Arched over it, head going down the far side: the bar passes under you
-      const u = progress(t, apex, hang)
-      return { s: BAR_S - 0.2 + u * 0.6, y: top - 0.12 * u * u, d: centre }
+      return { s: lerp(TAKE, BAR_S - 0.2, 1 - (1 - u) * (1 - u)), y: lerp(1.55, top, easeInOutCubic(u)), d: centre }
     }
     if (t <= hang) {
       const u = progress(t, apex, hang)
       return { s: BAR_S - 0.2 + u * 0.2, y: top + Math.sin(u * Math.PI) * 0.05, d: centre }
     }
-    if (highJump) {
-      const u = progress(t, hang, land)
-      const bounce = t > land ? Math.exp(-(t - land) * 6) * Math.sin((t - land) * 18) * 0.1 : 0
-      return { s: lerp(BAR_S + 0.4, BAR_S + 1.5, u), y: lerp(top - 0.12, matTop + 0.28, easeInQuad(u)) + bounce, d: centre + 0.3 * u }
-    }
     const u = progress(t, hang, land)
     const bounce = t > land ? Math.exp(-(t - land) * 6) * Math.sin((t - land) * 18) * 0.12 : 0
-    return { s: lerp(BAR_S, BAR_S + (highJump ? 1.4 : 1.9), u), y: lerp(top, matTop + 0.28, easeInQuad(u)) + bounce, d: centre + 0.5 * u }
+    return { s: lerp(BAR_S, BAR_S + 1.9, u), y: lerp(top, matTop + 0.28, easeInQuad(u)) + bounce, d: centre + 0.5 * u }
   }
   // Eye height at the top: over the bar on the pole; the high jump's head just clears it, back arched
-  const vaultApexY = () => outcome.mark + (outcome.foul ? 0.02 : highJump ? 0.3 : 0.55)
+  const vaultApexY = () => outcome.mark + (outcome.foul ? -0.05 : highJump ? 0.22 : 0.55)
 
   function sAt(t: number) {
     if (t <= gun) return RUN_FROM
@@ -477,6 +507,7 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
       if (t <= cross) return BACK + ACROSS * ((t - spinFrom) / (cross - spinFrom)) ** 2
       return BACK + ACROSS + 0.2 * easeOutCubic(progress(t, cross, cross + 0.5))
     }
+    if (highJump && t <= cross) return approach(t).s
     if (t <= cross) {
       const u = (t - gun) / (cross - gun)
       return RUN_FROM + span * (0.3 * u + 0.7 * u * u)
@@ -679,6 +710,7 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
     const speed = speedAt(t)
     let d = centre
     let roll = 0
+    let hjFocus = 0
     let impact = 0
     let direct = false
 
@@ -697,13 +729,15 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
       lookAhead = 30
       lookY = pitJump ? 0.6 : vault ? 1.5 : 1.2
       if (highJump) {
-        // The curve: leaning into it over the last strides, the bar swinging across the view; eyes
-        // on the bar the whole way
-        const curve = easeInOutCubic(progress(t, cross - 0.9, cross - 0.1))
-        roll = 0.14 * Math.sin(curve * Math.PI)
-        yaw = -0.22 * Math.sin(curve * Math.PI)
-        lookAhead = lerp(30, BAR_S - sAt(t) + 4, progress(t, gun, cross - 0.3))
-        lookY = lerp(1.3, outcome.mark * 0.9, progress(t, cross - 1.2, cross - 0.2))
+        // Down the straight, then round the curve, leaning into it, the bar swinging round in front
+        // of you; eyes drawn to the bar as it comes
+        const run = approach(t)
+        d = run.d
+        yaw = run.heading
+        roll = 0.2 * Math.sin(Math.min(1, run.heading / HJ_TURN) * Math.PI * 0.75)
+        lookAhead = 20
+        lookY = lerp(1.3, outcome.mark * 0.85, progress(t, cross - 1.2, cross - 0.2))
+        hjFocus = progress(t, cross - 1.4, cross - 0.5) * 0.55
       }
       if (vault) {
         // Eyes down to the box as the pole comes down into it
@@ -771,7 +805,12 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
         lookY,
         yaw,
         roll,
-        focus: pitJump && t > land ? { x: lookBack.x, y: 1, z: lookBack.z, weight: progress(t, land + 0.6, land + 1.8) ** 2 } : undefined,
+        focus:
+          pitJump && t > land
+            ? { x: lookBack.x, y: 1, z: lookBack.z, weight: progress(t, land + 0.6, land + 1.8) ** 2 }
+            : hjFocus > 0 && vaultRig
+              ? { x: vaultRig.barPoint.x, y: outcome.mark * 0.9, z: vaultRig.barPoint.z, weight: hjFocus }
+              : undefined,
         fov: baseFov + speed * 14,
       })
     } else if (circle && t < flightStart) {
@@ -898,16 +937,17 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
     // you, the bar under you), then onto your back looking up at the bar.
     // (Past PI/2 the view tips over backwards: PI looks back along the runway upside down, beyond
     // that down at the bar under you.)
+    // The flop: off the ground you turn your back to the bar (facing back up the apron), then lie back
+    // over it: the sky, then upside down the mat beyond and the far stands; the chin tucks and you
+    // drop onto your shoulders, looking up past your knees at the bar.
     const pitch = highJump
       ? keyed(t, [
-          [cross, 0.1],
-          [cross + 0.22, 0.9],
-          [apex, 2.5],
-          [apex + 0.25, 3.75],
-          [hang, 3.95],
-          // The chin tuck as you land: back round to look up at the bar from the mat
-          [land - 0.1, 2.6],
-          [land, 2.05],
+          [cross, 0.12],
+          [cross + 0.2, 0.55],
+          [apex, 2.0],
+          [hang, 2.9],
+          [land - 0.18, 2.2],
+          [land, 1.05],
         ])
       : keyed(t, [
           // From looking down at the box (as the run-up camera ends), up the pole
@@ -917,20 +957,21 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
           [hang, -1.15],
           [land, 2.0],
         ])
-    // The high jump: the twist off the curve, your back turning to the bar
-    const twist = highJump ? 0.35 * Math.sin(Math.PI * progress(t, cross, hang)) : 0
+    // The high jump: the turn off the curve, on round until your back is to the bar
+    const turn = highJump ? lerp(HJ_TURN, Math.PI, easeInOutCubic(progress(t, cross, apex))) : 0
+    const lean = highJump ? 0.2 * (1 - progress(t, cross, cross + 0.3)) : 0
     const impact = t > land ? Math.exp(-(t - land) * 7) : 0
-    // The jolt as the pole sticks in the box and takes your weight
+    // The jolt as the pole sticks in the box (or the plant of the takeoff foot)
     const jolt = t > cross ? Math.exp(-(t - cross) * 12) : 0
     camera.position.set(here.x, path.y - jolt * 0.05, here.z)
-    euler.set(pitch + Math.sin(t * 53) * jolt * 0.03, twist * 0.6, Math.sin(t * 31) * impact * 0.05 + Math.sin(t * 47) * jolt * 0.04 + twist)
+    euler.set(pitch + Math.sin(t * 53) * jolt * 0.03, turn, Math.sin(t * 31) * impact * 0.05 + Math.sin(t * 47) * jolt * 0.04 + lean)
     quaternion.setFromEuler(euler)
     // Then up off the mat and back down the runway, to look at the bar from where you took off
     // (the logo on the mat reads the right way from there)
     const settle = easeInOutCubic(progress(t, land + 0.25, land + 1.45))
     if (settle > 0 && vaultRig) {
       const bar = vaultRig.barPoint
-      const restSpot = layout.at(highJump ? BAR_S - 5.5 : LINE - 6.8, centre + 0.9)
+      const restSpot = layout.at(highJump ? BAR_S - 5.5 : LINE - 6.8, barD + 0.9)
       const restY = outcome.mark * 0.55 + 1.1
       const idle = Math.max(0, t - T.settled + 0.6)
       tmp.set(restSpot.x + Math.sin(idle * 0.45) * 0.3 * clamp01(idle), restY, restSpot.z)
@@ -1118,7 +1159,8 @@ export function createFieldRun(event: WrapEvent, stats: WrapStats): DisciplineSc
       scene,
       timeline: T,
       // The vault's story gates end well before the box, so the plant gets the whole slow-motion window
-      finishS: vault ? TAKE - 5 : highJump ? LINE - 4 : runEnd,
+      // The high jump's end on the straight, before the curve
+      finishS: vault ? TAKE - 5 : highJump ? HJ_CURVE_S - 2 : runEnd,
       cameraD: centre,
       sAt,
       timeAtS,

@@ -364,6 +364,7 @@ export function createSprintWrap(stats: WrapStats, event: WrapEvent) {
       distance,
       bend: event.bend,
       hurdles: event.hurdles,
+      steeple: event.steeple,
       runTime: event.runTime,
       startList: !event.bend && Boolean(stats.field?.length),
       profileHold: event.bend || !stats.field?.length,
@@ -487,7 +488,8 @@ export function createSprintWrap(stats: WrapStats, event: WrapEvent) {
   race.scene.add(pastGhost.root)
   const bestDayAt = checkpoints.find((c) => c.kind === 'bestday')?.time ?? Infinity
   const bestDayPass = checkpoints.find((c) => c.kind === 'bestday')?.passTime ?? Infinity
-  const sbSeconds = Number.parseFloat(stats.seasonBest)
+  // "1:52.34" too
+  const sbSeconds = String(stats.seasonBest ?? '').split(':').reduce((total, part) => total * 60 + Number.parseFloat(part), 0)
   const pastLead = stats.pastSelf && sbSeconds ? Math.min(0.32, Math.max(0.08, (stats.pastSelf.gap / sbSeconds) * 3.4 * 1.4)) : 0
 
   // Ghost's lead over the camera, in seconds of race time. It sits ahead (visible in the frame)

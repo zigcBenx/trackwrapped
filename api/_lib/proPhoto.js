@@ -47,7 +47,7 @@ const STYLES = {
 /** Their own event's moment before it all starts */
 function startOf(athlete) {
   if (athlete === 'sprinter' || athlete === 'hurdler') return 'Crouched in the starting blocks in the set position, hips up, ready to go'
-  if (athlete === 'middle-distance runner') return 'On the start line, leaning into a standing start'
+  if (athlete === 'middle-distance runner' || athlete === 'distance runner' || athlete === 'steeplechaser') return 'On the start line, leaning into a standing start'
   if (athlete === 'pole vaulter') return 'At the top of the runway holding the pole, about to start the run-up'
   if (athlete === 'high jumper') return 'At the start of the curved run-up, eyes on the bar'
   if (athlete === 'jumper') return 'At the top of the runway, rocking forward before the run-up, eyes on the board'
@@ -65,8 +65,10 @@ function athleteFor(discipline) {
   if (name.includes('jump')) return 'jumper'
   if (/throw|shot|discus|javelin|hammer/.test(name)) return 'thrower'
   if (/hurdle|mh\b/.test(name)) return 'hurdler'
-  const metres = Number.parseInt(name, 10)
-  return metres >= 800 ? 'middle-distance runner' : 'sprinter'
+  if (name.includes('steeple')) return 'steeplechaser'
+  if (name.includes('mile')) return 'middle-distance runner'
+  const metres = Number.parseInt(name.replace(/,/g, ''), 10)
+  return metres >= 3000 ? 'distance runner' : metres >= 600 ? 'middle-distance runner' : 'sprinter'
 }
 
 /**

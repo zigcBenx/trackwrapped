@@ -21,7 +21,7 @@ import CardBack from './CardBack.vue'
 import { guessFor } from '../wrap/guess'
 import SpotifyDock from './SpotifyDock.vue'
 import WrapOnboarding from './WrapOnboarding.vue'
-import { actionFor, fallbackMark, FIELD_RULES, type WrapEvent } from '../wrap/events'
+import { actionFor, fallbackMark, FIELD_RULES, isDistance, type WrapEvent } from '../wrap/events'
 
 /*
  * The interactive 100m wrap:
@@ -134,6 +134,8 @@ let checkpointIndex = 0
 let waitingSince = 0
 let lastBeat = 0
 let lastStride = 0
+let lastBellT = 0
+let shareQueued = false
 
 /** Where the race pauses in bullet time, and for how long (real ms) before it runs on by itself */
 interface Stop {
@@ -164,8 +166,12 @@ const action = actionFor(event)
 const rules = kind === 'run' ? null : FIELD_RULES[event.style ?? (kind === 'jump' ? 'longJump' : 'javelin')]
 const label = event.title
 const titleSize = `min(${Math.min(24, 86 / (label.length * 0.8)).toFixed(1)}vw, 14vh, 10rem)`
-/** Runs: "On your marks" / "Set". The runway: "On the runway" / "Ready" */
-const callTexts = rules ? rules.calls : ['On your marks', 'Set']
+/** Runs: "On your marks" / "Set" (distance races: called to the line, then marks). The runway: "On the runway" / "Ready" */
+const distance = isDistance(event)
+const callTexts = rules ? rules.calls : distance ? ['Line up', 'On your marks'] : ['On your marks', 'Set']
+/** Distance races: laps left, for the lap board (0: none shown) */
+const lapsLeft = ref(0)
+const lapText = computed(() => (lapsLeft.value === 1 ? 'Bell lap' : `${lapsLeft.value} laps to go`))
 let clapTimer = 0
 
 const vibrate = (pattern: number | number[]) => navigator.vibrate?.(pattern)
@@ -727,9 +733,18 @@ function onFrame(t: number) {
   if (t > T.gun && t < T.cross + 0.6) {
     const stride = Math.floor(wrap.race.sAt(t) / 2.2)
     if (stride !== lastStride) {
-      if (stride > lastStride) audio.step()
+      // Not in the time-lapse: the strides would blur into a buzz
+      if (stride > lastStride && stride - lastStride <= 2 && (wrap.race.warpAt?.(t) ?? 0) < 0.3) audio.step()
       lastStride = stride
     }
+  }
+
+  // Distance races: the lap board counts down; the bell rings for the last lap
+  if (wrap.race.lapsLeftAt) {
+    const left = phase.value === 'run' || phase.value === 'dip' ? wrap.race.lapsLeftAt(t) : 0
+    if (left !== lapsLeft.value) lapsLeft.value = left
+    if (wrap.race.bellAt !== undefined && crossed(lastBellT, t, wrap.race.bellAt) && t - lastBellT < 0.5) audio.bell()
+    lastBellT = t
   }
 
   if (phase.value === 'intro' && t >= T.set + 0.6) enterHold()
@@ -789,7 +804,11 @@ function onFrame(t: number) {
   }
 
   if (phase.value === 'finish' && t >= T.cross + 0.27) printPhoto()
-  if (phase.value === 'finish' && t >= T.settled - 0.1) void startShare()
+  // The title card gets its moment on its own, then makes way for the guess
+  if (phase.value === 'finish' && t >= T.settled - 0.1 && !shareQueued) {
+    shareQueued = true
+    cue(1400, () => void startShare())
+  }
 
   // ---- Overlay
   const calls = [
@@ -907,7 +926,7 @@ onBeforeUnmount(() => {
 
     <!-- The camera rests on your lane: a broadcast lower third with the commentator's notes -->
     <div v-if="profileOn" class="profile">
-      <p class="profile-eyebrow"><span class="profile-lane">{{ kind === 'run' ? 'Lane 4' : 'Runway' }}</span> {{ stats.archetype.title }}</p>
+      <p class="profile-eyebrow"><span class="profile-lane">{{ kind === 'run' ? (distance ? 'Lane 1' : 'Lane 4') : 'Runway' }}</span> {{ stats.archetype.title }}</p>
       <ul class="facts">
         <li v-for="(fact, i) in facts" :key="fact.label" class="fact" :style="{ animationDelay: `${700 + i * 650}ms` }">
           <span class="fact-label">{{ fact.label }}</span>
@@ -941,6 +960,8 @@ onBeforeUnmount(() => {
       <p class="penalty-title">False start</p>
       <p class="penalty-note">Wait for the gun</p>
     </div>
+
+    <p v-if="lapsLeft > 0" :key="lapsLeft" class="lap-board" :class="{ bell: lapsLeft === 1 }">{{ lapText }}</p>
 
     <p v-if="reaction !== null && ['run', 'dip', 'finish'].includes(phase)" class="reaction-pill">
       Reaction <strong>{{ reaction.toFixed(3) }}s</strong> · {{ reactionTier(reaction) }}
@@ -989,7 +1010,7 @@ onBeforeUnmount(() => {
       <img v-if="photoUrl" class="result-photo" :src="photoUrl" alt="Your photo finish" />
     </div>
 
-    <header class="card">
+    <header class="card" :class="{ gone: phase === 'share' }">
       <p ref="eyebrow" class="card-eyebrow">TrackWrapped {{ SEASON }}</p>
       <!-- Long names ("LONG JUMP") shrink to fit one line -->
       <h1 ref="title" class="card-title" :style="{ fontSize: titleSize }">{{ label }}</h1>
@@ -1018,17 +1039,9 @@ onBeforeUnmount(() => {
         @pro="proOpen = proOpened = true"
         @landed="shareStage = 'deck'"
       />
+      <!-- One line on top, the cards, one button: everything else is a quiet row underneath -->
       <header class="share-head">
-        <p class="eyebrow-text">Your {{ SEASON }}, wrapped</p>
-        <p class="share-title">{{ cards.length ? `${cardsTotal} cards for your story` : 'Printing your cards…' }}</p>
-        <div class="photo-row">
-          <label class="photo-pick" :class="{ busy: photoBusy }">
-            <input ref="photoInput" type="file" accept="image/*" class="photo-input" :disabled="photoBusy" @change="addPhoto" />
-            <span>{{ photoBusy ? 'Adding…' : userPhoto ? '↻ Your photo' : '＋ Your photo' }}</span>
-          </label>
-          <button type="button" class="photo-pick pro-pick" :disabled="photoBusy" @click="proOpen = proOpened = true">✦ Pro photos <small>AI</small></button>
-        </div>
-        <p class="photo-note" :class="{ bad: photoError }">{{ photoError || 'Goes behind the posters. Stays on your phone.' }}</p>
+        <p class="eyebrow-text">{{ cards.length ? `Your ${SEASON} · ${cardsTotal} cards` : 'Printing your cards…' }}</p>
       </header>
       <div ref="deck" class="deck" @scroll.passive="onDeckScroll">
         <!-- Face down until it's swiped to (and printed), then it flips -->
@@ -1060,16 +1073,22 @@ onBeforeUnmount(() => {
       </p>
       <div class="share-actions" :class="{ hidden: !cards.length }">
         <button type="button" class="share-primary" :disabled="sharing !== null" @click="cards[activeCard] && share(cards[activeCard]!)">
-          {{ sharing === cards[activeCard]?.kind ? 'Opening…' : `Share “${cards[activeCard]?.label}”` }}
-        </button>
-        <button type="button" class="share-secondary" :disabled="sharing !== null || printing" @click="shareAll">
-          {{ sharing === 'all' ? 'Opening…' : `All ${cardsTotal}` }}
+          {{ sharing === cards[activeCard]?.kind ? 'Opening…' : 'Share to story' }}
         </button>
       </div>
-      <p class="share-hint" :class="{ hidden: !cards.length }">
-        Swipe through · Instagram → Story ·
-        <a :href="`/cards${props.stats.athleteId ? `?athlete=${props.stats.athleteId}` : ''}`">Vote on the designs</a>
-      </p>
+      <div class="share-tools" :class="{ hidden: !cards.length }">
+        <p v-if="photoError" class="photo-note bad">{{ photoError }}</p>
+        <template v-else>
+          <label class="tool" :class="{ busy: photoBusy }">
+            <input ref="photoInput" type="file" accept="image/*" class="photo-input" :disabled="photoBusy" @change="addPhoto" />
+            <span>{{ photoBusy ? 'Adding…' : userPhoto ? 'Change photo' : 'Your photo' }}</span>
+          </label>
+          <button type="button" class="tool pro" :disabled="photoBusy" @click="proOpen = proOpened = true">✦ Pro photos</button>
+          <button type="button" class="tool" :disabled="sharing !== null || printing" @click="shareAll">
+            {{ sharing === 'all' ? 'Opening…' : `Share all ${cardsTotal}` }}
+          </button>
+        </template>
+      </div>
     </section>
     <!-- Kept once opened, so a pack that's made (or on its way) isn't lost by closing the sheet -->
     <ProPhotos v-if="proOpened" v-show="proOpen" :photo="userPhoto" :discipline="props.stats.discipline" @close="proOpen = false" @use="usePro" />
@@ -1337,6 +1356,41 @@ p {
   text-transform: uppercase;
 }
 
+.lap-board {
+  position: absolute;
+  /* Under the partner's badge and the progress bar */
+  top: max(84px, calc(env(safe-area-inset-top) + 72px));
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 7px 16px;
+  font-family: var(--font-display, 'Archivo', sans-serif);
+  font-size: 0.82rem;
+  font-weight: 900;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 8px;
+  pointer-events: none;
+  animation: lap-flip 0.35s ease-out;
+}
+
+.lap-board.bell {
+  color: #000;
+  background: var(--color-neon);
+  border-color: var(--color-neon);
+  box-shadow: 0 0 24px rgba(125, 255, 30, 0.6);
+}
+
+@keyframes lap-flip {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) scale(1.25);
+  }
+}
+
 .reaction-pill {
   position: absolute;
   top: max(30px, calc(env(safe-area-inset-top) + 16px));
@@ -1594,6 +1648,12 @@ p {
   right: 16px;
   text-align: center;
   pointer-events: none;
+  transition: opacity 0.4s ease-out;
+}
+
+/* Gone before the guess comes in, so the two never read over each other */
+.card.gone {
+  opacity: 0;
 }
 
 .card-eyebrow,
@@ -1749,7 +1809,7 @@ p {
 /* ---- Share deck */
 
 .share {
-  --card-w: min(64vw, 33dvh, 330px);
+  --card-w: min(72vw, 40dvh, 360px);
   position: absolute;
   inset: 0;
   display: grid;
@@ -1768,13 +1828,6 @@ p {
   padding: 0 16px;
   text-align: center;
   animation: rise 0.5s 0.1s ease-out both;
-}
-
-.share-title {
-  font-size: clamp(1.3rem, 6vw, 1.8rem);
-  font-weight: 900;
-  font-stretch: 112%;
-  text-transform: uppercase;
 }
 
 .deck {
@@ -1901,7 +1954,7 @@ p {
 .share.landed .share-head,
 .share.landed .counter,
 .share.landed .share-actions,
-.share.landed .share-hint {
+.share.landed .share-tools {
   animation: rise-in 0.55s 0.25s ease-out both;
 }
 
@@ -1922,54 +1975,6 @@ p {
   color: var(--color-neon);
 }
 
-/* Your photo behind the posters */
-.photo-pick {
-  justify-self: center;
-  margin-top: 8px;
-  padding: 10px 18px;
-  font: 800 0.8rem/1 'Archivo', sans-serif;
-  font-stretch: 112%;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--color-neon);
-  background: rgba(125, 255, 30, 0.08);
-  border: 1px solid rgba(125, 255, 30, 0.6);
-  border-radius: 999px;
-  cursor: pointer;
-}
-
-.photo-pick.busy {
-  opacity: 0.7;
-}
-
-.photo-row {
-  display: flex;
-  gap: 8px;
-  justify-content: center;
-}
-
-.photo-row .photo-pick {
-  padding: 10px 14px;
-  font-size: 0.74rem;
-  white-space: nowrap;
-}
-
-/* The upsell: same shape as "add your photo", filled neon so it reads as the premium one */
-.pro-pick {
-  color: #061200;
-  background: var(--color-neon);
-  border-color: var(--color-neon);
-  box-shadow: 0 0 18px rgba(125, 255, 30, 0.35);
-}
-
-.pro-pick small {
-  margin-left: 4px;
-  padding: 2px 5px;
-  border-radius: 6px;
-  font-size: 0.62rem;
-  background: rgba(0, 0, 0, 0.18);
-}
-
 .photo-input {
   position: absolute;
   width: 1px;
@@ -1979,7 +1984,8 @@ p {
 }
 
 .photo-note {
-  font-size: 0.7rem;
+  margin: 0;
+  font-size: 0.72rem;
   color: rgba(255, 255, 255, 0.5);
 }
 
@@ -1989,15 +1995,13 @@ p {
 
 .share-actions {
   display: flex;
-  gap: 10px;
   justify-content: center;
   padding: 0 16px;
   animation: rise 0.5s 0.9s ease-out both;
 }
 
-.share-primary,
-.share-secondary {
-  padding: 15px 20px;
+.share-primary {
+  padding: 17px 20px;
   font: 800 0.9rem/1 'Archivo', sans-serif;
   font-stretch: 112%;
   letter-spacing: 0.06em;
@@ -2007,7 +2011,7 @@ p {
 }
 
 .share-primary {
-  flex: 0 1 260px;
+  flex: 0 1 320px;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2018,30 +2022,41 @@ p {
   box-shadow: 0 0 26px rgba(125, 255, 30, 0.5);
 }
 
-.share-secondary {
-  flex: 0 0 auto;
-  color: #fff;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.3);
-}
-
-.share-primary:disabled,
-.share-secondary:disabled {
+.share-primary:disabled {
   opacity: 0.6;
 }
 
-.share-hint a {
+/* The quiet row: your photo, the AI pack, all of them at once */
+.share-tools {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 2px 14px;
+  min-height: 44px;
+  padding: 10px 12px 0;
+}
+
+.tool {
+  position: relative;
+  padding: 8px 4px;
+  font: 700 0.68rem/1 'Archivo', sans-serif;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: rgba(255, 255, 255, 0.72);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.tool.pro {
   color: var(--color-neon);
 }
 
-.share-hint {
-  padding: 12px 16px 0;
-  text-align: center;
-  font-size: 0.68rem;
-  font-weight: 600;
-  letter-spacing: 0.2em;
-  text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.5);
+.tool.busy,
+.tool:disabled {
+  opacity: 0.55;
 }
 
 @keyframes deal {
