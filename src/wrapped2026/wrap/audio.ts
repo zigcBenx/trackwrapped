@@ -93,6 +93,24 @@ export function createStadiumAudio() {
     const data = noise.getChannelData(0)
     for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
     startBed()
+    void loadGun()
+  }
+
+  /*
+   * The starting gun is a real recording ("9 mm gunshot" by Mike Koenig, CC BY-SA 4.0, from Wikimedia
+   * Commons, trimmed to the bang and its tail; credited on the home page). Loaded once the sound is unlocked, long
+   * before the gun; if it hasn't arrived (or won't decode), the synthesised shot stands in.
+   */
+  let gunSample: AudioBuffer | null = null
+  async function loadGun() {
+    try {
+      const response = await fetch('/sounds/starting-gun.mp3')
+      if (!response.ok || !ctx) return
+      const bytes = await response.arrayBuffer()
+      gunSample = await ctx.decodeAudioData(bytes)
+    } catch {
+      gunSample = null
+    }
   }
 
   function noiseBurst(at: number, duration: number, filter: BiquadFilterType, frequency: number, level: number, q = 1) {
@@ -184,6 +202,7 @@ export function createStadiumAudio() {
    */
   function shot(t: number, level: number) {
     if (!ctx || !master || !noise) return
+    if (gunSample) return recordedShot(t, level, gunSample)
     const bus = ctx.createGain()
     bus.gain.value = level
     const clip = ctx.createWaveShaper()
@@ -247,6 +266,35 @@ export function createStadiumAudio() {
     thump.connect(thumpGain).connect(bus)
     thump.start(t)
     thump.stop(t + 0.3)
+  }
+
+  /** The recording, with the stadium round it: a little of the reverb and the slaps off the stands */
+  function recordedShot(t: number, level: number, sample: AudioBuffer) {
+    if (!ctx || !master) return
+    const source = ctx.createBufferSource()
+    source.buffer = sample
+    const bus = ctx.createGain()
+    bus.gain.value = level
+    source.connect(bus).connect(master)
+    const verb = ctx.createConvolver()
+    verb.buffer = stadiumReverb()
+    const wet = ctx.createGain()
+    wet.gain.value = 0.22 * level
+    source.connect(verb).connect(wet).connect(master)
+    for (const [delay, gain, cutoff] of [
+      [0.21, 0.22, 2600],
+      [0.46, 0.12, 1600],
+    ] as const) {
+      const echo = ctx.createDelay(1)
+      echo.delayTime.value = delay
+      const tone = ctx.createBiquadFilter()
+      tone.type = 'lowpass'
+      tone.frequency.value = cutoff
+      const amount = ctx.createGain()
+      amount.gain.value = gain * level
+      source.connect(echo).connect(tone).connect(amount).connect(master)
+    }
+    source.start(t)
   }
 
   /**

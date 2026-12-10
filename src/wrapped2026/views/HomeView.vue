@@ -309,6 +309,9 @@ onMounted(async () => {
             ><a :href="credit.url" target="_blank" rel="noopener">{{ credit.who }}</a> ({{ credit.licence }}){{ i < PHOTO_CREDITS.length - 1 ? ', ' : '' }}</template
           >, via Wikimedia Commons.
         </template>
+        Starting gun:
+        <a href="https://commons.wikimedia.org/wiki/File:9_mm_gunshot-mike-koenig-123.wav" target="_blank" rel="noopener">Mike Koenig</a>
+        (CC BY-SA 4.0).
       </p>
     </section>
 

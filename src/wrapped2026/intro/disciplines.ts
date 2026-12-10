@@ -1,6 +1,7 @@
 import type { DisciplineScene } from './engine'
 import { createLongJump } from './scenes/longJump'
 import { createRace } from './scenes/race'
+import { createExterior } from './scenes/exterior'
 
 export interface DisciplineIntro {
   /** Big title on the final card; "\n" breaks lines, e.g. "LONG\nJUMP" */
@@ -36,6 +37,12 @@ const INTROS: Record<string, DisciplineIntro> = {
     label: '1500M',
     tagline: 'Three and three-quarter laps. One whole season.',
     create: () => createRace({ distance: 1500, bend: true, runTime: 10, profileHold: true }),
+  },
+  // The stadium from outside, as the wrap opens with it (preview only: /intro/outside?at=4)
+  outside: {
+    label: 'OUTSIDE',
+    tagline: 'The stadium from outside.',
+    create: () => ({ ...createExterior({ event: '100M', sex: 'M' }), calls: [], titleAt: 1e9 }),
   },
   steeple: {
     label: 'STEEPLE',

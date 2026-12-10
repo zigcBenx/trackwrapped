@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { createIntroPlayer, type IntroPlayer } from '../intro/engine'
+import { createExterior, EXTERIOR_SECONDS } from '../intro/scenes/exterior'
 import { clamp01, easeOutCubic, easeOutExpo, fadeWindow, lerp, progress } from '../intro/math'
 import { createSprintWrap, type SprintWrap } from '../wrap/sprintWrap'
 import { createStadiumAudio } from '../wrap/audio'
@@ -39,7 +40,7 @@ const props = defineProps<{
   challenge?: { from: string; reaction: number }
 }>()
 
-type Phase = 'enter' | 'intro' | 'hold' | 'gun' | 'penalty' | 'run' | 'dip' | 'finish' | 'share'
+type Phase = 'enter' | 'exterior' | 'intro' | 'hold' | 'gun' | 'penalty' | 'run' | 'dip' | 'finish' | 'share'
 
 const phase = ref<Phase>('enter')
 const reaction = ref<number | null>(null)
@@ -139,6 +140,11 @@ const photo = createPhotoFinish()
 const photoUrl = ref<string | null>(null)
 let wrap: SprintWrap | null = null
 let player: IntroPlayer | null = null
+/** The stadium from outside, before going in: its own short scene on a canvas over the stage */
+let exteriorPlayer: IntroPlayer | null = null
+const exteriorCanvas = ref<HTMLCanvasElement>()
+const exteriorOn = ref(false)
+const exteriorOut = ref(false)
 let lastT = 0
 let checkpointIndex = 0
 let waitingSince = 0
@@ -658,6 +664,9 @@ function onTap(event: PointerEvent) {
   const T = wrap.race.timeline
   const t = player.time
   switch (phase.value) {
+    case 'exterior':
+      leaveExterior()
+      break
     case 'intro':
       // Returning players can skip: to the start list, to their own lane, then to the blocks
       if (profileOn.value) closeProfile()
@@ -729,9 +738,52 @@ async function enterStadium(withCamera: boolean) {
   audio.setMuted(muted.value)
   // Asked here, inside the tap: browsers only open the camera on a user gesture
   if (withCamera) void photo.start()
-  phase.value = 'intro'
   // Counted for the home page's numbers (real athletes only, not the demo)
   if (props.stats.athleteId) play = recordPlay(props.stats.athleteId, props.stats.discipline)
+  void showExterior()
+}
+
+/*
+ * The stadium from outside: three broadcast cuts, about eight seconds, any tap skips. The stage's
+ * own player rests meanwhile (one scene drawing at a time), then the wrap's intro opens from black
+ * as the outside fades away.
+ */
+async function showExterior() {
+  if (!player) return
+  phase.value = 'exterior'
+  exteriorOn.value = true
+  player.hold(true)
+  // The crowd inside, muffled by the walls
+  audio.setCrowd(0.3)
+  await nextTick()
+  if (!exteriorCanvas.value) return void beginIntro()
+  try {
+    exteriorPlayer = createIntroPlayer(exteriorCanvas.value, createExterior({ event: label, sex: props.stats.sex }), (t) => {
+      if (t >= EXTERIOR_SECONDS - 0.45) leaveExterior()
+    })
+  } catch {
+    // No second WebGL canvas on this phone: straight in
+    exteriorOn.value = false
+    beginIntro()
+  }
+}
+
+function leaveExterior() {
+  if (phase.value !== 'exterior') return
+  exteriorOut.value = true
+  beginIntro()
+  cue(500, () => {
+    exteriorPlayer?.dispose()
+    exteriorPlayer = null
+    exteriorOn.value = false
+    exteriorOut.value = false
+  })
+}
+
+function beginIntro() {
+  if (!player) return
+  phase.value = 'intro'
+  player.hold(false)
   player.freeze(null)
   player.seek(0)
   player.setRate(1)
@@ -956,6 +1008,7 @@ onBeforeUnmount(() => {
     // ignore
   }
   for (const timer of [gunTimer, autoLaunchTimer, penaltyTimer, clapTimer, ...cueTimers]) clearTimeout(timer)
+  exteriorPlayer?.dispose()
   clearInterval(heartbeatTimer)
   for (const card of cards.value) URL.revokeObjectURL(card.url)
   if (photoUrl.value) URL.revokeObjectURL(photoUrl.value)
@@ -967,9 +1020,14 @@ onBeforeUnmount(() => {
 <template>
   <div class="wrap" @pointerdown="onTap" @contextmenu.prevent>
     <canvas ref="canvas" class="stage" />
+    <canvas v-if="exteriorOn" ref="exteriorCanvas" class="stage exterior" :class="{ out: exteriorOut }" />
+    <div v-if="phase === 'exterior'" class="broadcast" aria-hidden="true">
+      <p class="broadcast-bug"><span class="live">● Live</span> TrackWrapped {{ SEASON }} · {{ label.replace('\n', ' ') }}</p>
+      <p class="skip">Tap to skip</p>
+    </div>
 
     <!-- Progress along the 100m: the track is the story -->
-    <div v-if="phase !== 'enter'" class="track-progress" aria-hidden="true">
+    <div v-if="phase !== 'enter' && phase !== 'exterior'" class="track-progress" aria-hidden="true">
       <span v-for="tick in ticks" :key="tick.at" class="tick" :class="tick.mood" :style="{ left: `${tick.at}%` }" />
       <span ref="progressDot" class="dot" />
     </div>
@@ -1193,6 +1251,55 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 100%;
   display: block;
+}
+
+/* The outside, over the stage until it fades into the wrap's own intro */
+.stage.exterior {
+  transition: opacity 0.45s ease;
+}
+
+.stage.exterior.out {
+  opacity: 0;
+}
+
+.broadcast {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: max(28px, calc(env(safe-area-inset-bottom) + 16px));
+  display: grid;
+  justify-items: start;
+  gap: 18px;
+  pointer-events: none;
+  animation: rise 0.5s ease-out 0.3s both;
+}
+
+.broadcast-bug {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  background: rgba(0, 0, 0, 0.55);
+  border-left: 3px solid var(--color-neon);
+  border-radius: 2px 8px 8px 2px;
+}
+
+.live {
+  color: #ff3b3b;
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+.broadcast .skip {
+  justify-self: center;
+  font-size: 0.65rem;
+  font-weight: 600;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.5);
 }
 
 p {
