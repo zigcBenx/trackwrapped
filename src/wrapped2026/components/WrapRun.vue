@@ -991,7 +991,8 @@ onBeforeUnmount(() => {
     <WrapOnboarding
       v-if="phase === 'enter'"
       :kind="kind"
-      :rule="rules?.rule"
+      :rule="rules ? { ...rules.rule, cue: rules.cue, start: rules.start, note: rules.note } : undefined"
+      :steeple="Boolean(event.steeple)"
       :request-camera="requestCamera"
       @song="(uri) => (spotify?.choose(uri), void songInfo(uri))"
       @start="enterStadium"

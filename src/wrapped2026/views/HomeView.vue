@@ -5,6 +5,7 @@ import { SEASON } from '../config/season'
 import { getAthlete, getAthleteResults, searchAthletes, type AthleteSearchResult } from '../services/worldAthletics'
 import { checkSeason, type SeasonCheck } from '../wrap/support'
 import TwLogo from '../components/TwLogo.vue'
+import ExampleHand, { type ExampleCard } from '../components/ExampleHand.vue'
 import { fetchHomeStats, type HomeStats } from '../wrap/plays'
 import { partner } from '../wrap/partner'
 import { getCountryFlagUrl, getIsoCode } from '../../wrapped2025/utils/countryFlags'
@@ -37,11 +38,25 @@ const error = ref('')
 
 // ---- The showcase
 
-/** Three wraps anyone can watch: a sprint, a jump and a throw */
-const EXAMPLES = [
-  { id: 14536762, name: 'Noah Lyles', country: 'USA', event: '100m', image: '/home/example-100m.jpg' },
-  { id: 14739628, name: 'Yaroslava Mahuchikh', country: 'UKR', event: 'High jump', image: '/home/example-high-jump.jpg' },
-  { id: 14666860, name: 'Kristjan Čeh', country: 'SLO', event: 'Discus', image: '/home/example-discus.jpg' },
+/** Three wraps anyone can watch, from the sport's biggest names (marks: their 2026 season bests) */
+const EXAMPLES: ExampleCard[] = [
+  { id: 14536762, first: 'Noah', last: 'Lyles', country: 'USA', event: '100m', mark: '9.79', unit: 's', photo: '/home/lyles.jpg' },
+  { id: 14679502, first: 'Mondo', last: 'Duplantis', country: 'SWE', event: 'Pole vault', mark: '6.31', unit: 'm', photo: '/home/duplantis.jpg', focus: '50% 30%' },
+  { id: 14479487, first: 'Karsten', last: 'Warholm', country: 'NOR', event: '400mH', mark: '46.52', unit: 's', photo: '/home/warholm.jpg' },
+]
+/** The photos' authors and licences, as Wikimedia Commons asks */
+const PHOTO_CREDITS: Array<{ who: string; licence: string; url: string }> = [
+  { who: 'Aeltegop', licence: 'CC BY 4.0', url: 'https://commons.wikimedia.org/wiki/File:Noah_Lyles_Olympic_Games_03.08.2024.jpg' },
+  {
+    who: 'Bob Ramsak',
+    licence: 'CC BY-SA 4.0',
+    url: 'https://commons.wikimedia.org/wiki/File:Armand_Duplantis_at_the_2020_Bauhaus_Galan_meeting_in_Stockholm.jpg',
+  },
+  {
+    who: 'Sandro Halank',
+    licence: 'CC BY-SA 4.0',
+    url: 'https://commons.wikimedia.org/wiki/File:2022-08-19_European_Championships_2022_%E2%80%93_Men%27s_400_Metres_Hurdles_by_Sandro_Halank%E2%80%93013.jpg',
+  },
 ]
 
 const flag = (country: string | null | undefined) => (country ? getCountryFlagUrl(country) : '')
@@ -285,17 +300,16 @@ onMounted(async () => {
 
     <section class="block">
       <h2>Watch a wrap</h2>
-      <div class="examples">
-        <RouterLink v-for="example in EXAMPLES" :key="example.id" class="example" :to="{ path: '/wrap', query: { athlete: example.id } }">
-          <img :src="example.image" alt="" loading="lazy" />
-          <span class="example-shade" />
-          <span class="example-play" aria-hidden="true">▶</span>
-          <span class="example-text">
-            <span class="example-event">{{ example.event }}</span>
-            <span class="example-name"><img :src="flag(example.country)" alt="" class="flag" />{{ example.name }}</span>
-          </span>
-        </RouterLink>
-      </div>
+      <ExampleHand :cards="EXAMPLES" />
+      <p class="credits">
+        Tap a card to watch their {{ SEASON }}. Built from public World Athletics results; not endorsed by the athletes.
+        <template v-if="PHOTO_CREDITS.length">
+          Photos:
+          <template v-for="(credit, i) in PHOTO_CREDITS" :key="credit.url"
+            ><a :href="credit.url" target="_blank" rel="noopener">{{ credit.who }}</a> ({{ credit.licence }}){{ i < PHOTO_CREDITS.length - 1 ? ', ' : '' }}</template
+          >, via Wikimedia Commons.
+        </template>
+      </p>
     </section>
 
     <section v-if="home?.mostWatched?.length" class="block">
@@ -675,95 +689,15 @@ h1 span,
   color: rgba(255, 255, 255, 0.5);
 }
 
-/* Three story-shaped cards, swiped sideways on a phone */
-.examples {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: min(40vw, 170px);
-  gap: 10px;
-  margin: 0 -16px;
-  padding: 0 16px 4px;
-  overflow-x: auto;
-  scroll-snap-type: x mandatory;
-  scrollbar-width: none;
+.credits {
+  font-size: 0.68rem;
+  line-height: 1.45;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.4);
 }
 
-.examples::-webkit-scrollbar {
-  display: none;
-}
-
-.example {
-  position: relative;
-  aspect-ratio: 9 / 16;
-  overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 16px;
-  scroll-snap-align: start;
-  color: #fff;
-  text-decoration: none;
-  background: #0b0b0b;
-}
-
-.example > img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  transition: transform 0.4s ease;
-}
-
-.example:hover > img {
-  transform: scale(1.04);
-}
-
-.example-shade {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(transparent 45%, rgba(0, 0, 0, 0.88));
-}
-
-.example-play {
-  position: absolute;
-  top: 10px;
-  right: 10px;
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  padding-left: 2px;
-  font-size: 0.7rem;
-  color: #000;
-  background: var(--color-neon);
-  border-radius: 50%;
-  box-shadow: 0 0 16px rgba(125, 255, 30, 0.5);
-}
-
-.example-text {
-  position: absolute;
-  left: 10px;
-  right: 10px;
-  bottom: 12px;
-  display: grid;
-  gap: 4px;
-}
-
-.example-event {
-  font-size: 1.15rem;
-  font-weight: 900;
-  font-stretch: 112%;
-  line-height: 1;
-  text-transform: uppercase;
-}
-
-.example-name {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 0.72rem;
-  font-weight: 600;
-  line-height: 1.2;
-  color: rgba(255, 255, 255, 0.8);
+.credits a {
+  color: rgba(255, 255, 255, 0.55);
 }
 
 .flag {

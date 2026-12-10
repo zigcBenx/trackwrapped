@@ -9,7 +9,7 @@ import { inAppBrowser, openInBrowserUrl } from '../wrap/inApp'
  *   0. Only on Android inside Instagram & co: open it in Chrome (their browser won't start the song)
  *   1. Your walk-out song (tap one and it moves on)
  *   2. Photo finish camera: yes or no (the permission is asked right there, in context)
- *   3. The only rule: tap when the gun fires. Enter.
+ *   3. How to play: the taps of the game, one line each with an icon. Enter.
  * Returning players start on step 3 with their choices as small chips they can change.
  */
 
@@ -19,7 +19,9 @@ const props = defineProps<{
   /** Runs start on the gun; jumps and throws when you're ready */
   kind: 'run' | 'jump' | 'throw'
   /** Jumps and throws: the event's own rule (the vault plants, the discus spins) */
-  rule?: { title: [string, string]; text: string; warn: string; moment: string }
+  rule?: { title: [string, string]; text: string; warn: string; moment: string; cue?: string; start?: string; note?: string }
+  /** The steeplechase: one more tap, at the water jump */
+  steeple?: boolean
 }>()
 
 /** The only rule, per event */
@@ -43,6 +45,36 @@ const rule = props.rule ?? {
     moment: 'let it fly',
   },
 }[props.kind]
+/*
+ * How to play, as a short list: the taps that matter, in the order they come, and the one thing you
+ * do in between (read your season). Field events take their words from the event's own rules.
+ */
+type HowIcon = 'gun' | 'season' | 'water' | 'finish' | 'go' | 'target'
+const capitalise = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
+const howTo = computed(() => {
+  const season = { icon: 'season' as HowIcon, title: 'Relive your season', text: 'The race freezes on your big days. Read, then tap to carry on.', tap: false }
+  if (props.kind === 'run') {
+    const steps = [
+      { icon: 'gun' as HowIcon, title: 'Tap when the gun fires', text: 'Not before it: that’s a false start.', tap: true },
+      season,
+      ...(props.steeple ? [{ icon: 'water' as HowIcon, title: 'Tap “Jump!” at the water', text: 'Miss it and you’re going in.', tap: true }] : []),
+      { icon: 'finish' as HowIcon, title: 'Tap “Dip!” at the line', text: 'Time it right to win the photo finish.', tap: true },
+    ]
+    return { headline: [props.steeple ? 'Three taps.' : 'Two taps.', 'One season.'], steps }
+  }
+  const circle = /circle/i.test(props.rule?.start ?? '')
+  const cue = props.rule?.cue ?? (props.kind === 'jump' ? 'Jump!' : 'Throw!')
+  const when = props.rule?.note?.replace(/^Then tap again\s*/i, '') ?? ''
+  return {
+    headline: ['Two taps.', 'One season.'],
+    steps: [
+      { icon: 'go' as HowIcon, title: props.rule?.start ?? 'Tap to start', text: circle ? 'You spin by yourself.' : 'The run-up runs itself.', tap: true },
+      season,
+      { icon: 'target' as HowIcon, title: `Tap “${cue}”`, text: `${when ? `${capitalise(when)}. ` : ''}${props.rule?.warn ?? ''}`, tap: true },
+    ],
+  }
+})
+
 const emit = defineEmits<{
   /** A Spotify URI, or null for no music */
   song: [uri: string | null]
@@ -217,24 +249,59 @@ async function chooseCamera(yes: boolean) {
       <button type="button" class="text" @click="chooseCamera(false)">No thanks</button>
     </section>
 
-    <!-- 3. The only rule -->
-    <section v-else key="ready" class="step center">
-      <div class="icon tap" aria-hidden="true">
-        <span class="ring" />
-        <span class="ring late" />
-        <span class="dot" />
-      </div>
-      <h2>{{ rule.title[0] }}<br /><span>{{ rule.title[1] }}</span></h2>
-      <p class="lede">{{ rule.text }}</p>
-      <p class="warn">{{ rule.warn }}</p>
+    <!-- 3. How to play -->
+    <section v-else key="ready" class="step ready">
+      <p class="eyebrow">How to play</p>
+      <h2>{{ howTo.headline[0] }}<br /><span>{{ howTo.headline[1] }}</span></h2>
 
-      <div class="chips">
-        <button type="button" class="chip" @click="(editing = true), (step = 1)">♫ {{ songLabel }}</button>
-        <button type="button" class="chip" @click="(editing = true), (step = 2)">{{ camera ? '◉ Photo finish on' : '○ No photo finish' }}</button>
+      <ol class="howto">
+        <li v-for="(item, i) in howTo.steps" :key="item.title" :style="{ animationDelay: `${150 + i * 120}ms` }">
+          <span class="howto-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24">
+              <template v-if="item.icon === 'gun'">
+                <path d="M3 8h14l1.5-1.5H21V11h-3.5l-1 2H11l-1 6H6l1-6H3z" />
+                <path d="M11 13l1 2h2" />
+              </template>
+              <template v-else-if="item.icon === 'season'">
+                <rect x="7" y="3" width="13" height="16" rx="2" />
+                <path d="M4 7v12a2 2 0 0 0 2 2h10" />
+                <path d="M10.5 9h6M10.5 12.5h4" />
+              </template>
+              <template v-else-if="item.icon === 'water'">
+                <path d="M5 10h14M7 10V6M17 10V6" />
+                <path d="M2 17c2.5 0 2.5-2 5-2s2.5 2 5 2 2.5-2 5-2 2.5 2 5 2" />
+              </template>
+              <template v-else-if="item.icon === 'finish'">
+                <path d="M5 21V3" />
+                <path d="M5 4h14v9H5" />
+                <path d="M5 8.5h14M9.7 4v9M14.3 4v9" />
+              </template>
+              <template v-else-if="item.icon === 'go'">
+                <path d="M4 12h15M13 6l6 6-6 6" />
+              </template>
+              <template v-else>
+                <circle cx="12" cy="12" r="8" />
+                <circle cx="12" cy="12" r="3" />
+              </template>
+            </svg>
+          </span>
+          <span class="howto-text">
+            <strong>{{ item.title }}</strong>
+            <span>{{ item.text }}</span>
+          </span>
+          <span v-if="item.tap" class="howto-tap" aria-hidden="true">Tap</span>
+        </li>
+      </ol>
+
+      <div class="setup">
+        <button type="button" class="chip" @click="(editing = true), (step = 1)"><span aria-hidden="true">♫</span> {{ songLabel }}</button>
+        <button type="button" class="chip" @click="(editing = true), (step = 2)">
+          <span aria-hidden="true">{{ camera ? '◉' : '○' }}</span> {{ camera ? 'Photo finish on' : 'No photo finish' }}
+        </button>
       </div>
 
       <button type="button" class="primary big" @click="emit('start', camera)">Enter the stadium</button>
-      <p class="small">🔊 Sound on</p>
+      <p class="small">🔊 Sound up: it’s a stadium in there</p>
     </section>
   </div>
 </template>
@@ -249,7 +316,8 @@ async function chooseCamera(yes: boolean) {
   overflow-y: auto;
   color: #fff;
   font-family: 'Archivo', system-ui, sans-serif;
-  background: radial-gradient(ellipse at 50% 0%, rgba(125, 255, 30, 0.12), #000 65%);
+  /* Solid underneath: the stadium is already built behind this and mustn't show through */
+  background: radial-gradient(ellipse at 50% 0%, rgba(125, 255, 30, 0.12), transparent 65%), #000;
 }
 
 p {
@@ -492,6 +560,131 @@ h2 span {
   color: #ff6b6b;
 }
 
+/* ---- How to play */
+
+.step.ready {
+  gap: 16px;
+  justify-content: center;
+}
+
+.ready h2 {
+  font-size: clamp(2.2rem, 11.5vw, 3.2rem);
+}
+
+.howto {
+  display: grid;
+  gap: 10px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: how;
+}
+
+.howto li {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 14px 14px 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 16px;
+  animation: how-in 0.45s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+
+.howto-icon {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  background: rgba(125, 255, 30, 0.1);
+  border: 1px solid rgba(125, 255, 30, 0.45);
+  border-radius: 12px;
+  counter-increment: how;
+}
+
+/* The step's number in the corner */
+.howto-icon::after {
+  content: counter(how);
+  position: absolute;
+  top: -7px;
+  left: -7px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  font: 900 0.65rem/1 'Archivo', sans-serif;
+  color: #000;
+  background: var(--color-neon);
+  border-radius: 50%;
+}
+
+.howto-icon svg {
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: var(--color-neon);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.howto-text {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.howto-text strong {
+  font: 800 1rem/1.15 'Archivo', sans-serif;
+  font-stretch: 112%;
+}
+
+.howto-text span {
+  font-size: 0.82rem;
+  line-height: 1.35;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+/* A little finger-tap badge on the steps that need one */
+.howto-tap {
+  flex: none;
+  padding: 5px 9px;
+  font: 900 0.62rem/1 'Archivo', sans-serif;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #000;
+  background: var(--color-neon);
+  border-radius: 999px;
+  box-shadow: 0 0 14px rgba(125, 255, 30, 0.5);
+  animation: tap 1.6s ease-in-out infinite;
+}
+
+.setup {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.ready .primary {
+  align-self: center;
+}
+
+.ready .small {
+  text-align: center;
+}
+
+@keyframes how-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+
 /* ---- Illustrations */
 
 .icon {
@@ -589,6 +782,8 @@ h2 span {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .howto li,
+  .howto-tap,
   .ring,
   .dot,
   .finish-line,
