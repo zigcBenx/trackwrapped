@@ -1,24 +1,19 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { getCountryFlagUrl } from '../../wrapped2025/utils/countryFlags'
 
 /*
  * Three example wraps as cards held in a hand: fanned out from a point below, the middle one on top.
  * On arrival they're dealt in one by one, then sway a little. Each card plays that athlete's wrap.
- * The photos are free-licensed (Wikimedia Commons), credited under the hand as their licences ask.
+ * The cards are the real ones from the end of their wraps (printed on /cards with their photo
+ * behind), the photos free-licensed from Wikimedia Commons and credited under the hand.
  */
 
 export interface ExampleCard {
   id: number
-  first: string
-  last: string
-  country: string
+  name: string
   event: string
-  mark: string
-  unit: string
-  photo: string
-  /** Where the face sits in the photo, for object-position */
-  focus?: string
+  /** The printed share card, 9:16 */
+  image: string
 }
 
 const props = defineProps<{ cards: ExampleCard[] }>()
@@ -47,8 +42,6 @@ onMounted(() => {
   observer.observe(hand.value)
 })
 onBeforeUnmount(() => observer?.disconnect())
-
-const flag = (code: string) => getCountryFlagUrl(code)
 </script>
 
 <template>
@@ -66,21 +59,12 @@ const flag = (code: string) => getCountryFlagUrl(code)
         '--sway': `${i * -1.3}s`,
         zIndex: FAN[i]!.z,
       }"
-      :aria-label="`Watch ${card.first} ${card.last}'s ${card.event} wrap`"
+      :aria-label="`Watch ${card.name}'s ${card.event} wrap`"
     >
       <span class="inner">
-        <img class="photo" :src="card.photo" alt="" :style="{ objectPosition: card.focus ?? '50% 25%' }" />
-        <span class="shade" />
+        <img class="face" :src="card.image" :alt="`${card.name}'s ${card.event} card from TrackWrapped`" />
         <span class="sheen" />
-        <span class="top">
-          <span class="event">{{ card.event }}</span>
-          <span class="play" aria-hidden="true">▶</span>
-        </span>
-        <span class="bottom">
-          <span class="first"><img :src="flag(card.country)" alt="" />{{ card.first }}</span>
-          <span class="last" :style="{ '--len': Math.max(card.last.length, 5) }">{{ card.last }}</span>
-          <span class="mark"><strong>{{ card.mark }}</strong>{{ card.unit }} <em>SB 2026</em></span>
-        </span>
+        <span class="play" aria-hidden="true">▶</span>
       </span>
     </RouterLink>
   </div>
@@ -91,7 +75,7 @@ const flag = (code: string) => getCountryFlagUrl(code)
   --w: min(42vw, 200px);
   position: relative;
   /* A card's height, plus room for the side cards dropping lower as they fan out */
-  height: calc(var(--w) * 1.48 + 56px);
+  height: calc(var(--w) * 16 / 9 + 56px);
   margin: 0 -16px;
   overflow: hidden;
 }
@@ -102,7 +86,7 @@ const flag = (code: string) => getCountryFlagUrl(code)
   top: 14px;
   width: var(--w);
   margin-left: calc(var(--w) / -2);
-  aspect-ratio: 5 / 7.4;
+  aspect-ratio: 9 / 16;
   /* Held from below, like a hand of cards */
   transform-origin: 50% 125%;
   transform: translate(0, 120%) rotate(0deg) scale(0.9);
@@ -125,9 +109,9 @@ const flag = (code: string) => getCountryFlagUrl(code)
   position: absolute;
   inset: 0;
   overflow: hidden;
-  border-radius: 18px;
+  border-radius: 14px;
   background: #0b0b0b;
-  border: 1.5px solid rgba(125, 255, 30, 0.75);
+  border: 1px solid rgba(255, 255, 255, 0.22);
   box-shadow:
     0 18px 40px rgba(0, 0, 0, 0.7),
     0 0 22px rgba(125, 255, 30, 0.25);
@@ -149,21 +133,12 @@ const flag = (code: string) => getCountryFlagUrl(code)
   scale: 0.98;
 }
 
-.photo {
+.face {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
-  filter: contrast(1.08) saturate(1.1);
-}
-
-.shade {
-  position: absolute;
-  inset: 0;
-  background:
-    linear-gradient(180deg, rgba(0, 0, 0, 0.55) 0%, transparent 22%, transparent 48%, rgba(0, 0, 0, 0.92) 82%),
-    linear-gradient(0deg, rgba(125, 255, 30, 0.18), transparent 40%);
 }
 
 /* A glint passing over the card as it lands, like a foil card in the light */
@@ -179,95 +154,33 @@ const flag = (code: string) => getCountryFlagUrl(code)
   animation: glint 1.4s ease-out calc(var(--delay) + 500ms) both;
 }
 
-.top {
-  position: absolute;
-  top: 10px;
-  left: 10px;
-  right: 10px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.event {
-  padding: 5px 9px;
-  font: 900 0.62rem/1 'Archivo', sans-serif;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: #000;
-  background: var(--color-neon);
-  border-radius: 999px;
-}
-
 .play {
+  position: absolute;
+  top: 8px;
+  right: 8px;
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
   padding-left: 2px;
-  font-size: 0.65rem;
+  font-size: 0.66rem;
   color: #000;
-  background: #fff;
+  background: var(--color-neon);
   border-radius: 50%;
+  box-shadow: 0 0 24px rgba(125, 255, 30, 0.7);
+  opacity: 0;
+  transform: scale(0.6);
+  transition:
+    opacity 0.25s ease,
+    transform 0.25s ease;
 }
 
-.bottom {
-  position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 12px;
-  display: grid;
-  gap: 2px;
-}
-
-.first {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.85);
-}
-
-.first img {
-  width: 15px;
-  height: 15px;
-  border-radius: 50%;
-}
-
-.last {
-  /* Sized to the name, so "Duplantis" fits on one line as well as "Lyles" */
-  font-size: min(1.9rem, calc(var(--w) * 1.08 / var(--len)));
-  white-space: nowrap;
-  line-height: 0.95;
-  font-weight: 900;
-  font-stretch: 112%;
-  text-transform: uppercase;
-  letter-spacing: -0.01em;
-}
-
-.mark {
-  margin-top: 6px;
-  font-size: 0.75rem;
-  font-weight: 700;
-  color: rgba(255, 255, 255, 0.7);
-}
-
-.mark strong {
-  font-size: 1.15rem;
-  font-weight: 900;
-  color: var(--color-neon);
-  text-shadow: 0 0 14px rgba(125, 255, 30, 0.6);
-}
-
-.mark em {
-  margin-left: 4px;
-  font-style: normal;
-  font-size: 0.58rem;
-  letter-spacing: 0.14em;
-  color: rgba(255, 255, 255, 0.5);
+/* A small play button in the corner: on the top card, and on any card you point at */
+.card:nth-child(2) .play,
+.card:hover .play,
+.card:focus-visible .play {
+  opacity: 0.92;
+  transform: scale(1);
 }
 
 @keyframes sway {

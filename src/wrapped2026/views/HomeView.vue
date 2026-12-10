@@ -38,11 +38,11 @@ const error = ref('')
 
 // ---- The showcase
 
-/** Three wraps anyone can watch, from the sport's biggest names (marks: their 2026 season bests) */
+/** Three wraps anyone can watch, from the sport's biggest names: the real cards from the end of their wraps */
 const EXAMPLES: ExampleCard[] = [
-  { id: 14536762, first: 'Noah', last: 'Lyles', country: 'USA', event: '100m', mark: '9.79', unit: 's', photo: '/home/lyles.jpg' },
-  { id: 14679502, first: 'Mondo', last: 'Duplantis', country: 'SWE', event: 'Pole vault', mark: '6.31', unit: 'm', photo: '/home/duplantis.jpg', focus: '50% 30%' },
-  { id: 14479487, first: 'Karsten', last: 'Warholm', country: 'NOR', event: '400mH', mark: '46.52', unit: 's', photo: '/home/warholm.jpg' },
+  { id: 14536762, name: 'Noah Lyles', event: '100m', image: '/home/lyles.jpg' },
+  { id: 14679502, name: 'Mondo Duplantis', event: 'pole vault', image: '/home/duplantis.jpg' },
+  { id: 14479487, name: 'Karsten Warholm', event: '400m hurdles', image: '/home/warholm.jpg' },
 ]
 /** The photos' authors and licences, as Wikimedia Commons asks */
 const PHOTO_CREDITS: Array<{ who: string; licence: string; url: string }> = [
