@@ -4,8 +4,9 @@ import { createSpotifyPlayer, parseSpotifyLink, type SpotifyController } from '.
 
 /*
  * The walk-out song's player: Spotify's embed, chosen during onboarding and kept off-screen until
- * the race, behind a "Music" pill. The iframe stays mounted the whole time (only slid away),
- * otherwise the music would stop. The song is cued, not played: it drops on the gun.
+ * the race. In the race a small music button next to the sound one mutes it (pauses it) and back.
+ * The iframe stays mounted the whole time (only slid away), otherwise the music would stop. The song
+ * is cued, not played: it drops on the gun.
  */
 
 const props = defineProps<{ inGame: boolean }>()
@@ -26,6 +27,12 @@ let restarting = 0
 let tapCheck = 0
 
 const STORAGE_KEY = 'tw-spotify'
+const MUTE_KEY = 'tw-music-off'
+
+/** The player turned the music off: it stays paused, and doesn't drop on the gun */
+const musicOff = ref(false)
+/** The race wants the music now (it dropped and hasn't been hushed) */
+let wanted = false
 
 function remember(uri: string) {
   try {
@@ -107,11 +114,14 @@ defineExpose({
   },
   /** "Set": the stadium falls silent, the music too */
   hush() {
+    wanted = false
     if (playing.value) controller?.pause()
   },
   /** The gun: the walk-out song drops (from the top). Call it inside the reaction tap. */
   drop() {
     if (!controller || !selected.value) return
+    wanted = true
+    if (musicOff.value) return
     controller.play()
     clearTimeout(tapCheck)
     tapCheck = window.setTimeout(() => {
@@ -122,6 +132,24 @@ defineExpose({
     }, 1500)
   },
 })
+
+/** The music button: off pauses the song; on brings it back (only once it has dropped) */
+function toggleMusic() {
+  if (needsTap.value) {
+    open.value = true
+    return
+  }
+  musicOff.value = !musicOff.value
+  try {
+    localStorage.setItem(MUTE_KEY, musicOff.value ? '1' : '0')
+  } catch {
+    // Not remembered in private mode
+  }
+  if (!controller) return
+  if (musicOff.value) {
+    if (playing.value) controller.pause()
+  } else if (wanted && !playing.value) controller.resume()
+}
 
 /*
  * Leaving the page (home screen, another app, swiping Instagram's browser away) must stop the song:
@@ -154,6 +182,7 @@ onMounted(() => {
   window.addEventListener('pagehide', onLeave)
   // A returning player already chose to have music: cue their song again
   try {
+    musicOff.value = localStorage.getItem(MUTE_KEY) === '1'
     const stored = localStorage.getItem(STORAGE_KEY)
     if (stored && stored !== 'none') {
       selected.value = stored
@@ -176,15 +205,20 @@ onBeforeUnmount(() => {
 <template>
   <div class="spotify" :class="{ 'in-game': props.inGame, open }" @pointerdown.stop>
     <button
-      v-if="loaded && props.inGame"
+      v-if="loaded && selected && props.inGame"
       type="button"
-      class="spotify-pill"
-      :class="{ playing, ask: needsTap }"
-      :aria-expanded="open"
-      @click="open = !open"
+      class="music-button"
+      :class="{ off: musicOff && !needsTap, ask: needsTap }"
+      :aria-label="needsTap ? 'Start the music' : musicOff ? 'Music on' : 'Music off'"
+      :aria-pressed="!musicOff"
+      @click="toggleMusic"
     >
-      <span class="bars" aria-hidden="true"><i /><i /><i /></span>
-      {{ needsTap ? 'Tap ▶ for music' : 'Music' }}
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M9 18V5l11-2v13" />
+        <circle cx="6" cy="18" r="3" />
+        <circle cx="17" cy="16" r="3" />
+        <path v-if="musicOff && !needsTap" class="slash" d="M3 3l18 18" />
+      </svg>
     </button>
 
     <div v-show="loaded" class="spotify-panel">
@@ -302,68 +336,48 @@ onBeforeUnmount(() => {
   color: #ff6b6b;
 }
 
-/* ---- In the race: a small pill under the sound toggle */
+/* ---- In the race: a small round button, left of the sound one */
 
-.spotify-pill {
+.music-button {
   position: fixed;
-  top: max(64px, calc(env(safe-area-inset-top) + 50px));
-  right: 16px;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 6px 10px;
-  font: 600 0.7rem/1 'Archivo', sans-serif;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.8);
-  background: rgba(0, 0, 0, 0.35);
-  border: 1px solid rgba(30, 215, 96, 0.5);
-  border-radius: 999px;
+  top: max(22px, calc(env(safe-area-inset-top) + 8px));
+  right: 58px;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.32);
+  border: 0;
+  border-radius: 50%;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
   cursor: pointer;
 }
 
-.spotify-pill.ask {
+.music-button svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.music-button.off {
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.music-button .slash {
+  stroke: #fff;
+}
+
+.music-button.ask {
   color: #000;
   background: #1ed760;
   animation: nudge 1s ease-in-out infinite;
-}
-
-.bars {
-  display: flex;
-  align-items: flex-end;
-  gap: 2px;
-  height: 10px;
-}
-
-.bars i {
-  width: 2px;
-  height: 3px;
-  background: #1ed760;
-}
-
-.ask .bars i {
-  background: #000;
-}
-
-.playing .bars i {
-  animation: eq 0.8s ease-in-out infinite alternate;
-}
-
-.playing .bars i:nth-child(2) {
-  animation-delay: -0.3s;
-}
-
-.playing .bars i:nth-child(3) {
-  animation-delay: -0.55s;
-}
-
-@keyframes eq {
-  from {
-    height: 2px;
-  }
-  to {
-    height: 10px;
-  }
 }
 
 @keyframes nudge {
@@ -373,8 +387,7 @@ onBeforeUnmount(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .playing .bars i,
-  .spotify-pill.ask {
+  .music-button.ask {
     animation: none;
   }
 }

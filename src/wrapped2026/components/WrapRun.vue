@@ -12,6 +12,7 @@ import type { Song } from '../wrap/posters/kit'
 import { SEASON } from '../config/season'
 import { ensureFonts } from '../wrap/draw'
 import { createPhotoFinish } from '../wrap/photoFinish'
+import { recordPlay, recordReaction } from '../wrap/plays'
 import { readingMs, storyRuns, type Chapter } from '../wrap/story'
 import { funFacts } from '../wrap/funFacts'
 import ProPhotos from './ProPhotos.vue'
@@ -76,6 +77,11 @@ const waterPrompt = ref(false)
 const splashed = ref(false)
 let waterState: 'waiting' | 'leapt' | 'fell' | 'done' = 'waiting'
 const gunFlash = ref(false)
+/** The photo-finish camera going off as you cross the line */
+const photoFlash = ref(false)
+let photoFlashed = false
+/** This play, as the home page counts it */
+let play: Promise<number | null> | null = null
 const result = ref<{ title: string; detail: string; won: boolean } | null>(null)
 /** `kind` is a classic card's kind, or "poster-07" for the photo posters */
 /** `v`: the photo it was printed with (see photoVersion), or -1 when it doesn't use the photo */
@@ -231,6 +237,7 @@ function launch(seconds: number | null) {
   clearTimeout(autoLaunchTimer)
   clearTimeout(clapTimer)
   reaction.value = seconds
+  if (play && seconds !== null) recordReaction(play, seconds)
   phase.value = 'run'
   checkpointIndex = 0
   player.seek(wrap.race.timeline.gun)
@@ -723,6 +730,8 @@ async function enterStadium(withCamera: boolean) {
   // Asked here, inside the tap: browsers only open the camera on a user gesture
   if (withCamera) void photo.start()
   phase.value = 'intro'
+  // Counted for the home page's numbers (real athletes only, not the demo)
+  if (props.stats.athleteId) play = recordPlay(props.stats.athleteId, props.stats.discipline)
   player.freeze(null)
   player.seek(0)
   player.setRate(1)
@@ -823,6 +832,13 @@ function onFrame(t: number) {
   // The photo-finish streak records while you dip toward the line
   if (photo.active && (phase.value === 'dip' || phase.value === 'finish') && t >= T.cross - 0.45 && !photo.captured) photo.sample()
 
+  if (kind === 'run' && !photoFlashed && (phase.value === 'dip' || phase.value === 'finish') && t >= T.cross) {
+    photoFlashed = true
+    photoFlash.value = true
+    audio.shutter()
+    cue(1900, () => (photoFlash.value = false))
+  }
+
   if (phase.value === 'dip') {
     const water = wrap.race.waterJump
     // Already past it when the last story stop let go: it's cleared without asking
@@ -914,7 +930,7 @@ onMounted(async () => {
   stops = [
     // Freeze-frame just out of the blocks for the reaction reveal
     // Runs: a freeze-frame just out of the blocks for the reaction reveal
-    ...(kind === 'run' ? [{ kind: 'reaction', time: Math.min(T.gun + 0.35, wrap.checkpoints[0]!.time - 0.45), ease: 0.12, hold: 3600 }] : []),
+    ...(kind === 'run' ? [{ kind: 'reaction', time: Math.min(T.gun + 0.35, wrap.checkpoints[0]!.time - 0.45), ease: 0.12, hold: 6500 }] : []),
     ...wrap.checkpoints.map((checkpoint) => ({
       kind: checkpoint.kind,
       time: checkpoint.time,
@@ -964,8 +980,12 @@ onBeforeUnmount(() => {
       <img :src="partner.logoUrl" alt="" />
     </div>
 
-    <button v-if="phase !== 'enter'" type="button" class="mute" :aria-label="muted ? 'Unmute' : 'Mute'" @pointerdown.stop @click="toggleMute">
-      {{ muted ? 'Sound off' : 'Sound on' }}
+    <button v-if="phase !== 'enter'" type="button" class="mute" :class="{ off: muted }" :aria-label="muted ? 'Sound on' : 'Sound off'" @pointerdown.stop @click="toggleMute">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M4 9h4l5-4v14l-5-4H4z" />
+        <template v-if="muted"><path d="M17 9l5 6M22 9l-5 6" /></template>
+        <template v-else><path d="M16.5 8.5a5 5 0 0 1 0 7" /><path d="M19.5 5.5a9 9 0 0 1 0 13" /></template>
+      </svg>
     </button>
 
     <WrapOnboarding
@@ -1016,12 +1036,6 @@ onBeforeUnmount(() => {
 
     <p v-if="lapsLeft > 0" :key="lapsLeft" class="lap-board" :class="{ bell: lapsLeft === 1 }">{{ lapText }}</p>
 
-    <p v-if="reaction !== null && ['run', 'dip', 'finish'].includes(phase)" class="reaction-pill">
-      Reaction <strong>{{ reaction.toFixed(3) }}s</strong> · {{ reactionTier(reaction) }}
-      <span v-if="challenge" :class="reaction < challenge.reaction ? 'win' : 'lose'">
-        {{ reaction < challenge.reaction ? `beat ${challenge.from}` : `${challenge.from} was faster` }}
-      </span>
-    </p>
 
     <div v-if="phase === 'run' && stopKind === 'reaction'" class="reveal">
       <p class="eyebrow-text">Your reaction</p>
@@ -1052,10 +1066,15 @@ onBeforeUnmount(() => {
 
     <div v-if="phase === 'run' && waiting" :key="checkpointIndex" class="auto">
       <span class="auto-bar" :style="{ animationDuration: `${holdMs}ms` }" />
-      <p>Tap to skip</p>
+      <p>Tap to continue</p>
     </div>
     <p v-if="dipPrompt" class="dip">{{ action.cue }}</p>
     <p v-if="waterPrompt" class="dip">Jump!</p>
+    <div v-if="photoFlash" class="photo-flash" aria-hidden="true">
+      <span class="viewfinder" />
+      <p>Photo finish</p>
+    </div>
+
     <div v-if="splashed" class="splash-screen" aria-hidden="true"><p>Splash!</p></div>
 
     <div ref="resultEl" class="result" :class="{ won: result?.won }">
@@ -1278,24 +1297,35 @@ p {
 
 .mute {
   position: absolute;
-  top: max(26px, calc(env(safe-area-inset-top) + 12px));
+  top: max(22px, calc(env(safe-area-inset-top) + 8px));
   right: 16px;
-  padding: 6px 10px;
-  font: 600 0.7rem/1 'Archivo', sans-serif;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.75);
-  background: rgba(0, 0, 0, 0.35);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.32);
+  border: 0;
+  border-radius: 50%;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  cursor: pointer;
 }
 
+.mute svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 
-
-
-
-
-
+.mute.off {
+  color: rgba(255, 255, 255, 0.5);
+}
 
 .result-photo {
   justify-self: center;
@@ -1413,8 +1443,8 @@ p {
 
 .lap-board {
   position: absolute;
-  /* Under the partner's badge and the reaction pill */
-  top: max(120px, calc(env(safe-area-inset-top) + 108px));
+  /* Under the partner's badge */
+  top: max(80px, calc(env(safe-area-inset-top) + 68px));
   left: 50%;
   transform: translateX(-50%);
   padding: 7px 16px;
@@ -1444,35 +1474,6 @@ p {
     opacity: 0;
     transform: translateX(-50%) scale(1.25);
   }
-}
-
-.reaction-pill {
-  position: absolute;
-  /* Under the partner's badge */
-  top: max(80px, calc(env(safe-area-inset-top) + 68px));
-  left: 16px;
-  padding: 6px 12px;
-  font-size: 0.7rem;
-  font-weight: 600;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  background: rgba(0, 0, 0, 0.45);
-  border: 1px solid rgba(125, 255, 30, 0.45);
-  border-radius: 999px;
-  pointer-events: none;
-  animation: rise 0.4s ease-out;
-}
-
-.reaction-pill strong {
-  color: var(--color-neon);
-}
-
-.reaction-pill .win {
-  color: var(--color-neon);
-}
-
-.reaction-pill .lose {
-  color: #ff6b6b;
 }
 
 .reveal {
@@ -1660,6 +1661,90 @@ p {
   text-shadow: 0 0 40px rgba(125, 255, 30, 0.8);
   pointer-events: none;
   animation: pulse 0.3s ease-in-out infinite;
+}
+
+/* The photo-finish camera: a white flash, the viewfinder snapping in, the stamp */
+.photo-flash {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  animation: photo-out 1.8s ease-in both;
+}
+
+.photo-flash::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: #fff;
+  animation: photo-flash 0.6s ease-out both;
+}
+
+.photo-flash .viewfinder {
+  position: absolute;
+  inset: 18% 10%;
+  --c: rgba(255, 255, 255, 0.95);
+  background:
+    linear-gradient(var(--c), var(--c)) top left / 34px 3px,
+    linear-gradient(var(--c), var(--c)) top left / 3px 34px,
+    linear-gradient(var(--c), var(--c)) top right / 34px 3px,
+    linear-gradient(var(--c), var(--c)) top right / 3px 34px,
+    linear-gradient(var(--c), var(--c)) bottom left / 34px 3px,
+    linear-gradient(var(--c), var(--c)) bottom left / 3px 34px,
+    linear-gradient(var(--c), var(--c)) bottom right / 34px 3px,
+    linear-gradient(var(--c), var(--c)) bottom right / 3px 34px;
+  background-repeat: no-repeat;
+  filter: drop-shadow(0 0 6px rgba(0, 0, 0, 0.6));
+  animation: viewfinder-in 0.35s cubic-bezier(0.2, 1.2, 0.4, 1) both;
+}
+
+.photo-flash p {
+  position: relative;
+  margin: 0 0 30vh;
+  padding: 8px 16px;
+  font-size: clamp(1.1rem, 6vw, 1.6rem);
+  font-weight: 900;
+  font-stretch: 112%;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: #000;
+  background: var(--color-neon);
+  border-radius: 6px;
+  box-shadow: 0 0 30px rgba(125, 255, 30, 0.6);
+  animation: stamp-in 0.4s 0.08s cubic-bezier(0.2, 1.5, 0.4, 1) both;
+}
+
+@keyframes photo-flash {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes viewfinder-in {
+  from {
+    opacity: 0;
+    transform: scale(1.18);
+  }
+}
+
+@keyframes stamp-in {
+  from {
+    opacity: 0;
+    transform: scale(1.6) rotate(-4deg);
+  }
+}
+
+@keyframes photo-out {
+  75% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
 }
 
 .splash-screen {

@@ -144,12 +144,109 @@ export function createStadiumAudio() {
 
   const now = () => ctx?.currentTime ?? 0
 
-  /** The starter's pistol, with its echo off the stands */
+  /** A stadium's reverb: 2.6 s of noise dying away and darkening, built once */
+  let stadium: AudioBuffer | null = null
+  function stadiumReverb() {
+    if (stadium || !ctx) return stadium
+    const rate = ctx.sampleRate
+    const length = Math.round(rate * 2.6)
+    stadium = ctx.createBuffer(2, length, rate)
+    for (let channel = 0; channel < 2; channel++) {
+      const data = stadium.getChannelData(channel)
+      let low = 0
+      for (let i = 0; i < length; i++) {
+        const seconds = i / rate
+        // Duller the longer it's been bouncing round the stands
+        const darken = Math.min(0.92, 0.25 + seconds * 0.5)
+        low = low * darken + (Math.random() * 2 - 1) * (1 - darken)
+        data[i] = seconds < 0.03 ? 0 : low * Math.exp(-seconds * 2.4) * 2.2
+      }
+    }
+    return stadium
+  }
+
+  /** As hot as the speaker goes, softly rounded at the top instead of crackling */
+  let clipCurve: Float32Array<ArrayBuffer> | null = null
+  function softClip() {
+    if (clipCurve) return clipCurve
+    clipCurve = new Float32Array(2048)
+    for (let i = 0; i < clipCurve.length; i++) {
+      const x = (i / (clipCurve.length - 1)) * 2 - 1
+      clipCurve[i] = Math.tanh(x * 3) / Math.tanh(3)
+    }
+    return clipCurve
+  }
+
+  /**
+   * The starter's pistol: a split-second crack, the blast's thump in the chest, the ring of it,
+   * and the whole stadium throwing it back (slaps off the stands, then the long tail).
+   * Everything through one soft clipper, so it's as loud as the phone allows.
+   */
   function shot(t: number, level: number) {
-    noiseBurst(t, 0.25, 'highpass', 900, level)
-    tone(t, 140, 0.25, 0.6 * level, 'triangle', 50)
-    noiseBurst(t + 0.18, 0.4, 'bandpass', 1200, 0.25 * level, 0.8)
-    noiseBurst(t + 0.42, 0.5, 'bandpass', 900, 0.1 * level, 0.8)
+    if (!ctx || !master || !noise) return
+    const bus = ctx.createGain()
+    bus.gain.value = level
+    const clip = ctx.createWaveShaper()
+    clip.curve = softClip()
+    clip.oversample = '4x'
+    const drive = ctx.createGain()
+    drive.gain.value = 0.9
+    drive.connect(clip).connect(master)
+    bus.connect(drive)
+    // The stadium
+    const verb = ctx.createConvolver()
+    verb.buffer = stadiumReverb()
+    const wet = ctx.createGain()
+    wet.gain.value = 0.5
+    bus.connect(verb).connect(wet).connect(drive)
+    // Slaps off the near and far stands
+    for (const [delay, gain, cutoff] of [
+      [0.21, 0.32, 2600],
+      [0.46, 0.18, 1600],
+    ] as const) {
+      const echo = ctx.createDelay(1)
+      echo.delayTime.value = delay
+      const tone = ctx.createBiquadFilter()
+      tone.type = 'lowpass'
+      tone.frequency.value = cutoff
+      const amount = ctx.createGain()
+      amount.gain.value = gain
+      bus.connect(echo).connect(tone).connect(amount).connect(drive)
+    }
+
+    const burst = (start: number, attack: number, peak: number, decay: number, filter: BiquadFilterType, frequency: number, q = 0.7) => {
+      const source = ctx!.createBufferSource()
+      source.buffer = noise
+      const biquad = ctx!.createBiquadFilter()
+      biquad.type = filter
+      biquad.frequency.value = frequency
+      biquad.Q.value = q
+      const gain = ctx!.createGain()
+      gain.gain.setValueAtTime(0.0001, start)
+      gain.gain.linearRampToValueAtTime(peak, start + attack)
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + attack + decay)
+      source.connect(biquad).connect(gain).connect(bus)
+      source.start(start, Math.random())
+      source.stop(start + attack + decay + 0.05)
+    }
+    // The crack: near-instant, every frequency at once
+    burst(t, 0.0006, 2.4, 0.05, 'highpass', 250)
+    // The blast: low and fast
+    burst(t, 0.002, 1.6, 0.16, 'lowpass', 700)
+    // The ring of it, a touch longer
+    burst(t + 0.004, 0.004, 0.55, 0.3, 'bandpass', 2300, 0.9)
+    // The thump in the chest: a pressure wave dropping away
+    const thump = ctx.createOscillator()
+    thump.type = 'sine'
+    thump.frequency.setValueAtTime(170, t)
+    thump.frequency.exponentialRampToValueAtTime(38, t + 0.2)
+    const thumpGain = ctx.createGain()
+    thumpGain.gain.setValueAtTime(0.0001, t)
+    thumpGain.gain.linearRampToValueAtTime(1.4, t + 0.003)
+    thumpGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.26)
+    thump.connect(thumpGain).connect(bus)
+    thump.start(t)
+    thump.stop(t + 0.3)
   }
 
   /**
@@ -285,6 +382,18 @@ export function createStadiumAudio() {
       shot(t, 0.8)
       shot(t + 0.38, 0.85)
       groan(t + 0.55, 2.4)
+    },
+
+    /** The photo-finish camera: the flash tube's pop, the shutter's click-clack, the flash recharging */
+    shutter() {
+      if (!ctx || !master || !noise) return
+      const t = now()
+      noiseBurst(t, 0.05, 'highpass', 3000, 0.45)
+      noiseBurst(t + 0.004, 0.02, 'bandpass', 5200, 0.7, 2)
+      tone(t + 0.004, 1900, 0.025, 0.14, 'square', 900)
+      noiseBurst(t + 0.08, 0.035, 'bandpass', 3400, 0.6, 2)
+      tone(t + 0.08, 260, 0.06, 0.3, 'sine', 120)
+      tone(t + 0.18, 2200, 0.8, 0.02, 'sine', 7600)
     },
 
     /** A burst of speed */

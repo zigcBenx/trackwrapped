@@ -557,4 +557,4 @@ export function storyRuns(story: string) {
 }
 
 /** How long a stop holds: enough to read the caption at a relaxed pace */
-export const readingMs = (story: string) => Math.min(8000, Math.max(4000, 1800 + story.split(/\s+/).length * 240))
+export const readingMs = (story: string) => Math.min(13000, Math.max(6000, 3000 + story.split(/\s+/).length * 420))

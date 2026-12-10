@@ -67,6 +67,42 @@ export default defineConfig({
             return
           }
 
+          // The home page's numbers need the database: locally plays are logged, and the page shows
+          // made-up sample numbers so its layout can be seen
+          if (req.url?.startsWith('/api/stats')) {
+            let body = ''
+            for await (const chunk of req) body += chunk
+            res.setHeader('Content-Type', 'application/json')
+            if (req.method === 'POST') {
+              console.log('[stats] (local, not saved)', body)
+              res.end(JSON.stringify({ id: 1 }))
+              return
+            }
+            res.end(
+              JSON.stringify({
+                available: true,
+                plays: 12480,
+                athletes: 6210,
+                countries: 94,
+                mostWatched: [
+                  { id: 14666860, name: 'Kristjan ČEH', country: 'SLO', discipline: 'Discus Throw', views: 1840 },
+                  { id: 14653717, name: 'Jakob INGEBRIGTSEN', country: 'NOR', discipline: '1500m', views: 1312 },
+                  { id: 14739628, name: 'Yaroslava MAHUCHIKH', country: 'UKR', discipline: 'High Jump', views: 977 },
+                  { id: 14759529, name: 'Žiga BENKO', country: 'SLO', discipline: '100m', views: 412 },
+                  { id: 14974928, name: 'Emmanuel WANYONYI', country: 'KEN', discipline: '800m', views: 388 },
+                ],
+                nations: [
+                  { country: 'JAM', average: 0.151, best: 0.112, starts: 420 },
+                  { country: 'SLO', average: 0.158, best: 0.104, starts: 1310 },
+                  { country: 'USA', average: 0.161, best: 0.108, starts: 880 },
+                  { country: 'CRO', average: 0.166, best: 0.119, starts: 640 },
+                  { country: 'KEN', average: 0.172, best: 0.121, starts: 300 },
+                ],
+              }),
+            )
+            return
+          }
+
           // Design votes need the database too: locally they're logged, and the tally is empty
           if (req.url?.startsWith('/api/poster-votes')) {
             let body = ''

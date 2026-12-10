@@ -1,15 +1,20 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { SEASON } from '../config/season'
 import { getAthlete, getAthleteResults, searchAthletes, type AthleteSearchResult } from '../services/worldAthletics'
 import { checkSeason, type SeasonCheck } from '../wrap/support'
 import TwLogo from '../components/TwLogo.vue'
+import { fetchHomeStats, type HomeStats } from '../wrap/plays'
+import { partner } from '../wrap/partner'
+import { getCountryFlagUrl, getIsoCode } from '../../wrapped2025/utils/countryFlags'
 
 /*
  * The front door: find yourself, then either play your wrap (60m and 100m sprinters for now) or,
  * for every other discipline, see a taste of your season and get told when your game is ready.
  * /?athlete=ID opens an athlete straight away (the wrap sends non-sprinters back here).
+ * Under the search: three example wraps to watch, and the live numbers (wraps played, the most
+ * watched wraps, the fastest nations off the blocks) from /api/stats.
  */
 
 interface Picked {
@@ -29,6 +34,58 @@ const picked = ref<Picked | null>(null)
 const season = ref<SeasonCheck | null>(null)
 const checking = ref(false)
 const error = ref('')
+
+// ---- The showcase
+
+/** Three wraps anyone can watch: a sprint, a jump and a throw */
+const EXAMPLES = [
+  { id: 14536762, name: 'Noah Lyles', country: 'USA', event: '100m', image: '/home/example-100m.jpg' },
+  { id: 14739628, name: 'Yaroslava Mahuchikh', country: 'UKR', event: 'High jump', image: '/home/example-high-jump.jpg' },
+  { id: 14666860, name: 'Kristjan Čeh', country: 'SLO', event: 'Discus', image: '/home/example-discus.jpg' },
+]
+
+const flag = (country: string | null | undefined) => (country ? getCountryFlagUrl(country) : '')
+/** "JAM" → "Jamaica" */
+const regionNames = new Intl.DisplayNames(['en'], { type: 'region' })
+function countryName(code: string) {
+  const iso = getIsoCode(code)
+  try {
+    return (iso && regionNames.of(iso.toUpperCase())) || code
+  } catch {
+    return code
+  }
+}
+/** "Discus Throw" → "Discus", "High Jump" → "High jump" */
+const eventName = (discipline: string | null) => (discipline ?? '').replace(/ Throw$/, '').replace(/^(\w+) (\w)/, (_, a, b) => `${a} ${b.toLowerCase()}`)
+/** World Athletics writes surnames in capitals: "Kristjan ČEH" → "Kristjan Čeh" */
+const displayName = (name: string) => name.replace(/\p{Lu}{2,}/gu, (word) => word[0] + word.slice(1).toLowerCase())
+
+const home = ref<HomeStats | null>(null)
+/** The counters count up once the numbers arrive */
+const shown = ref({ plays: 0, athletes: 0, countries: 0 })
+const counters = computed(() => [
+  { value: shown.value.plays, label: 'wraps played' },
+  { value: shown.value.athletes, label: 'athletes' },
+  { value: shown.value.countries, label: 'countries' },
+])
+const format = (n: number) => Math.round(n).toLocaleString('en-US')
+
+function countUp(target: { plays: number; athletes: number; countries: number }) {
+  const start = performance.now()
+  const step = (now: number) => {
+    const k = Math.min(1, (now - start) / 1400)
+    const ease = 1 - Math.pow(1 - k, 3)
+    shown.value = { plays: target.plays * ease, athletes: target.athletes * ease, countries: target.countries * ease }
+    if (k < 1) requestAnimationFrame(step)
+  }
+  requestAnimationFrame(step)
+}
+
+async function loadHome() {
+  const stats = await fetchHomeStats()
+  home.value = stats
+  if (stats.available && stats.plays) countUp({ plays: stats.plays, athletes: stats.athletes ?? 0, countries: stats.countries ?? 0 })
+}
 
 const email = ref('')
 const signup = ref<'idle' | 'sending' | 'done' | 'failed'>('idle')
@@ -127,6 +184,7 @@ async function joinWaitlist() {
 }
 
 onMounted(async () => {
+  void loadHome()
   const id = Number(route.query.athlete)
   if (!id) return
   checking.value = true
@@ -219,7 +277,71 @@ onMounted(async () => {
       </template>
     </section>
 
+    <section v-if="home?.available && home.plays" class="counters" aria-label="TrackWrapped in numbers">
+      <p v-for="counter in counters" :key="counter.label">
+        <strong>{{ format(counter.value) }}</strong>{{ counter.label }}
+      </p>
+    </section>
+
+    <section class="block">
+      <h2>Watch a wrap</h2>
+      <div class="examples">
+        <RouterLink v-for="example in EXAMPLES" :key="example.id" class="example" :to="{ path: '/wrap', query: { athlete: example.id } }">
+          <img :src="example.image" alt="" loading="lazy" />
+          <span class="example-shade" />
+          <span class="example-play" aria-hidden="true">▶</span>
+          <span class="example-text">
+            <span class="example-event">{{ example.event }}</span>
+            <span class="example-name"><img :src="flag(example.country)" alt="" class="flag" />{{ example.name }}</span>
+          </span>
+        </RouterLink>
+      </div>
+    </section>
+
+    <section v-if="home?.mostWatched?.length" class="block">
+      <h2>Most watched</h2>
+      <ol class="board">
+        <li v-for="(row, i) in home.mostWatched" :key="row.id">
+          <RouterLink :to="{ path: '/wrap', query: { athlete: row.id } }">
+            <span class="rank">{{ i + 1 }}</span>
+            <img :src="flag(row.country)" alt="" class="flag" />
+            <span class="who">
+              <span class="who-name">{{ displayName(row.name) }}</span>
+              <span class="who-meta">{{ eventName(row.discipline) }}</span>
+            </span>
+            <span class="score">{{ format(row.views) }}<small>views</small></span>
+          </RouterLink>
+        </li>
+      </ol>
+    </section>
+
+    <section v-if="home?.nations?.length" class="block">
+      <h2>Fastest off the blocks</h2>
+      <p class="block-note">Average reaction to the gun in the game, by the athlete's country</p>
+      <ol class="board">
+        <li v-for="(row, i) in home.nations" :key="row.country">
+          <div>
+            <span class="rank">{{ i + 1 }}</span>
+            <img :src="flag(row.country)" alt="" class="flag" />
+            <span class="who">
+              <span class="who-name">{{ countryName(row.country) }}</span>
+              <span class="who-meta">{{ format(row.starts) }} starts · best {{ row.best.toFixed(3) }}</span>
+            </span>
+            <span class="score">{{ row.average.toFixed(3) }}<small>sec</small></span>
+          </div>
+        </li>
+      </ol>
+    </section>
+
+    <section class="block proof">
+      <p>
+        Last season’s TrackWrapped was shared by world champion <strong>Kristjan Čeh</strong> and Olympians <strong>Matic Ian Guček</strong>,
+        <strong>Klara Lukan</strong> and <strong>Roko Farkaš</strong>.
+      </p>
+    </section>
+
     <footer class="foot">
+      <p v-if="partner" class="presented">Presented by <img :src="partner.logoUrl" :alt="partner.name" /></p>
       <p>Results from World Athletics. Not affiliated with World Athletics.</p>
       <a href="/2025/">Looking for TrackWrapped 2025?</a>
     </footer>
@@ -506,6 +628,264 @@ h1 span,
   font-size: 0.85rem;
   font-weight: 700;
   color: var(--color-neon);
+}
+
+.counters {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  padding: 16px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  text-align: center;
+  font-size: 0.66rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.counters strong {
+  display: block;
+  margin-bottom: 4px;
+  font-size: clamp(1.3rem, 6.5vw, 1.8rem);
+  font-weight: 900;
+  font-stretch: 112%;
+  letter-spacing: 0;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+}
+
+.block {
+  display: grid;
+  gap: 12px;
+}
+
+.block h2 {
+  margin: 8px 0 0;
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--color-neon);
+}
+
+.block-note {
+  margin-top: -6px;
+  font-size: 0.78rem;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+/* Three story-shaped cards, swiped sideways on a phone */
+.examples {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: min(40vw, 170px);
+  gap: 10px;
+  margin: 0 -16px;
+  padding: 0 16px 4px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+
+.examples::-webkit-scrollbar {
+  display: none;
+}
+
+.example {
+  position: relative;
+  aspect-ratio: 9 / 16;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 16px;
+  scroll-snap-align: start;
+  color: #fff;
+  text-decoration: none;
+  background: #0b0b0b;
+}
+
+.example > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.4s ease;
+}
+
+.example:hover > img {
+  transform: scale(1.04);
+}
+
+.example-shade {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(transparent 45%, rgba(0, 0, 0, 0.88));
+}
+
+.example-play {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding-left: 2px;
+  font-size: 0.7rem;
+  color: #000;
+  background: var(--color-neon);
+  border-radius: 50%;
+  box-shadow: 0 0 16px rgba(125, 255, 30, 0.5);
+}
+
+.example-text {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 12px;
+  display: grid;
+  gap: 4px;
+}
+
+.example-event {
+  font-size: 1.15rem;
+  font-weight: 900;
+  font-stretch: 112%;
+  line-height: 1;
+  text-transform: uppercase;
+}
+
+.example-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.2;
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.flag {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+}
+
+.board {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.board li + li {
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.board a,
+.board li > div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  color: #fff;
+  text-decoration: none;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.board a:hover {
+  background: rgba(125, 255, 30, 0.06);
+}
+
+.board li:first-child .rank {
+  color: #000;
+  background: var(--color-neon);
+}
+
+.rank {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  font-size: 0.75rem;
+  font-weight: 900;
+  color: rgba(255, 255, 255, 0.7);
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 50%;
+}
+
+.board .flag {
+  width: 20px;
+  height: 20px;
+}
+
+.who {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.who-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 800;
+}
+
+.who-meta {
+  font-size: 0.72rem;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.score {
+  flex: none;
+  display: grid;
+  justify-items: end;
+  font-size: 1.05rem;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+
+.score small {
+  font-size: 0.6rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.proof p {
+  padding: 16px;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.7);
+  background: rgba(255, 255, 255, 0.04);
+  border-left: 3px solid var(--color-neon);
+  border-radius: 4px 12px 12px 4px;
+}
+
+.proof strong {
+  color: #fff;
+}
+
+.presented {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.presented img {
+  height: 22px;
 }
 
 .foot {
