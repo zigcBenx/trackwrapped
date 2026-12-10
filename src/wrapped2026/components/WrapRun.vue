@@ -758,7 +758,11 @@ async function showExterior() {
   await nextTick()
   if (!exteriorCanvas.value) return void beginIntro()
   try {
-    exteriorPlayer = createIntroPlayer(exteriorCanvas.value, createExterior({ event: label, sex: props.stats.sex }), (t) => {
+    exteriorPlayer = createIntroPlayer(exteriorCanvas.value, createExterior({
+        event: label,
+        sex: props.stats.sex,
+        athlete: { name: props.stats.athleteName, country: props.stats.country, mark: props.stats.seasonBest },
+      }), (t) => {
       if (t >= EXTERIOR_SECONDS - 0.45) leaveExterior()
     })
   } catch {

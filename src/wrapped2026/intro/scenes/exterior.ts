@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import type { FrameFx, IntroScene } from '../engine'
-import { easeInOutCubic, easeOutCubic, hash, lerp, progress } from '../math'
+import { clamp01, hash, progress } from '../math'
 import { baseFovFor, pointScaleFor } from '../stadium/stadium'
 import { drawLogo } from '../../brand/logo'
 import { drawPartnerLogo, partner } from '../../wrap/partner'
@@ -8,11 +8,11 @@ import { SEASON } from '../../config/season'
 
 /*
  * The stadium from outside, before the wrap goes in, the way a broadcast opens a championship
- * night: three cuts, about eight seconds, any tap skips it.
- *   1. Aerial: over the city lights toward the stadium, its roof a crown of floodlights.
- *   2. The facade from the plaza: the big screen with tonight's event, fans walking in.
- *   3. A crane up the facade and over the roof into the glowing bowl; then the wrap's own intro
- *      opens from black inside.
+ * night: one continuous take of about nine seconds, any tap skips it.
+ *   Aerial over the city lights toward the stadium, its roof a crown of floodlights; down to the
+ *   plaza, slowing in front of the big screen (tonight's event, then the athlete to beat), fans
+ *   walking in; up the facade and over the roof into the glowing bowl. Then the wrap's own intro
+ *   opens from black inside.
  * Built from a handful of shaded meshes in the neon look of the rest; nothing to download.
  */
 
@@ -24,8 +24,61 @@ const H = 26
 const ROOF_IN = 0.72
 const FLOOR = 0.44
 
-const CUTS = [0, 3.0, 5.6]
-export const EXTERIOR_SECONDS = 8.2
+export const EXTERIOR_SECONDS = 9.4
+/** The big screen turns from the event to the athlete */
+const SCREEN_SWITCH = 5.7
+
+/*
+ * The flight: keyframes of where the camera is and what it looks at, joined by a spline through
+ * time (tangents from the neighbouring keys), so the speed never jumps; it eases right down in
+ * front of the screen and picks up again for the climb.
+ */
+interface Key {
+  t: number
+  eye: [number, number, number]
+  look: [number, number, number]
+  /** Field of view, as a share of the portrait-safe base */
+  fov: number
+}
+const KEYS: Key[] = [
+  { t: 0, eye: [-270, 165, 470], look: [-20, 24, 0], fov: 0.8 },
+  { t: 2.4, eye: [-150, 82, 300], look: [-4, 12, 40], fov: 0.76 },
+  { t: 4.2, eye: [-46, 9, B + 66], look: [-2, 12, B], fov: 0.9 },
+  { t: 5.6, eye: [-14, 2.4, B + 40], look: [0, 13.4, B], fov: 1 },
+  { t: 7.0, eye: [-2, 3.2, B + 33], look: [0, 14.6, B], fov: 1 },
+  { t: 8.2, eye: [10, 30, B + 20], look: [0, 10, B - 20], fov: 0.96 },
+  { t: 9.4, eye: [2, H + 58, B + 6], look: [0, 0, -18], fov: 0.92 },
+]
+
+/** Cubic Hermite through the keys, with Catmull-Rom tangents scaled to each key's spacing in time */
+function spline(t: number, pick: (key: Key) => number[], out: number[]) {
+  const last = KEYS.length - 1
+  let i = 0
+  while (i < last - 1 && t > KEYS[i + 1]!.t) i++
+  const k0 = KEYS[i]!
+  const k1 = KEYS[i + 1]!
+  const span = k1.t - k0.t
+  const u = clamp01((t - k0.t) / span)
+  const before = KEYS[Math.max(0, i - 1)]!
+  const after = KEYS[Math.min(last, i + 2)]!
+  const p0 = pick(k0)
+  const p1 = pick(k1)
+  const pb = pick(before)
+  const pa = pick(after)
+  const u2 = u * u
+  const u3 = u2 * u
+  for (let c = 0; c < p0.length; c++) {
+    // Velocity at each key from its neighbours, in units per second, then per this segment
+    const m0 = ((p1[c]! - pb[c]!) / Math.max(k1.t - before.t, 1e-3)) * span
+    const m1 = ((pa[c]! - p0[c]!) / Math.max(after.t - k0.t, 1e-3)) * span
+    out[c] =
+      (2 * u3 - 3 * u2 + 1) * p0[c]! +
+      (u3 - 2 * u2 + u) * m0 +
+      (-2 * u3 + 3 * u2) * p1[c]! +
+      (u3 - u2) * m1
+  }
+  return out
+}
 
 const FOG = new THREE.Color(0.01, 0.017, 0.028)
 const FOG_DENSITY = 0.0012
@@ -70,10 +123,12 @@ export interface ExteriorOptions {
   /** Tonight's event for the big screen: "100M", "LONG JUMP" */
   event: string
   sex?: 'M' | 'W' | null
+  /** The athlete to beat, two seconds later */
+  athlete?: { name: string; country?: string | null; mark?: string | null }
 }
 
-/** The big screen over the main gate: the logo, the season, tonight's event */
-function screenTexture(event: string, sex: ExteriorOptions['sex']) {
+/** A frame for the big screen: dark, with LED rows over whatever `draw` puts on it */
+function ledTexture(draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void) {
   const canvas = document.createElement('canvas')
   canvas.width = 1200
   canvas.height = 500
@@ -84,30 +139,67 @@ function screenTexture(event: string, sex: ExteriorOptions['sex']) {
   bg.addColorStop(1, '#000')
   ctx.fillStyle = bg
   ctx.fillRect(0, 0, w, h)
-  drawLogo(ctx, w / 2, h * 0.27, h * 0.26, { align: 'center', plate: false, tag: String(SEASON) })
-  const who = sex === 'W' ? 'WOMEN’S ' : sex === 'M' ? 'MEN’S ' : ''
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  ctx.fillStyle = 'rgba(255,255,255,0.75)'
-  ctx.font = `700 ${Math.round(h * 0.08)}px 'Archivo', sans-serif`
-  if ('letterSpacing' in ctx) ctx.letterSpacing = `${Math.round(h * 0.03)}px`
-  ctx.fillText('TONIGHT', w / 2, h * 0.53)
-  const title = `${who}${event.replace(/\n/g, ' ')}`.toUpperCase()
-  const size = Math.min(h * 0.24, (w * 0.9) / (title.length * 0.62))
-  ctx.font = `900 ${Math.round(size)}px 'Archivo', sans-serif`
-  if ('letterSpacing' in ctx) ctx.letterSpacing = '0px'
-  ctx.fillStyle = '#7dff1e'
-  ctx.shadowColor = 'rgba(125,255,30,0.8)'
-  ctx.shadowBlur = 30
-  ctx.fillText(title, w / 2, h * 0.76)
-  ctx.shadowBlur = 0
-  // LED rows
+  draw(ctx, w, h)
   ctx.fillStyle = 'rgba(0,0,0,0.28)'
   for (let y = 0; y < h; y += 4) ctx.fillRect(0, y, w, 1)
   const texture = new THREE.CanvasTexture(canvas)
   texture.colorSpace = THREE.SRGBColorSpace
   texture.anisotropy = 8
   return texture
+}
+
+/** The athlete to beat: their name big, country and season best under it */
+function athleteTexture(athlete: NonNullable<ExteriorOptions['athlete']>) {
+  return ledTexture((ctx, w, h) => {
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillStyle = '#7dff1e'
+    ctx.font = `800 ${Math.round(h * 0.085)}px 'Archivo', sans-serif`
+    if ('letterSpacing' in ctx) ctx.letterSpacing = `${Math.round(h * 0.035)}px`
+    ctx.fillText('THE ATHLETE TO BEAT', w / 2, h * 0.2)
+    const name = athlete.name.toUpperCase()
+    const size = Math.min(h * 0.3, (w * 0.92) / (name.length * 0.66))
+    ctx.font = `900 ${Math.round(size)}px 'Archivo', sans-serif`
+    if ('letterSpacing' in ctx) ctx.letterSpacing = '0px'
+    // Not pure white: under the bloom it would glow into a blur
+    ctx.fillStyle = '#c9d3c6'
+    ctx.shadowColor = 'rgba(125,255,30,0.35)'
+    ctx.shadowBlur = 10
+    ctx.fillText(name, w / 2, h * 0.5)
+    ctx.shadowBlur = 0
+    const line = [athlete.country, athlete.mark ? `SB ${athlete.mark}` : null]
+      .filter(Boolean)
+      .join('  ·  ')
+    if (line) {
+      ctx.font = `800 ${Math.round(h * 0.1)}px 'Archivo', sans-serif`
+      if ('letterSpacing' in ctx) ctx.letterSpacing = `${Math.round(h * 0.02)}px`
+      ctx.fillStyle = 'rgba(255,255,255,0.8)'
+      ctx.fillText(line.toUpperCase(), w / 2, h * 0.79)
+    }
+  })
+}
+
+/** The big screen over the main gate: the logo, the season, tonight's event */
+function screenTexture(event: string, sex: ExteriorOptions['sex']) {
+  return ledTexture((ctx, w, h) => {
+    drawLogo(ctx, w / 2, h * 0.27, h * 0.26, { align: 'center', plate: false, tag: String(SEASON) })
+    const who = sex === 'W' ? 'WOMEN’S ' : sex === 'M' ? 'MEN’S ' : ''
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillStyle = 'rgba(255,255,255,0.75)'
+    ctx.font = `700 ${Math.round(h * 0.08)}px 'Archivo', sans-serif`
+    if ('letterSpacing' in ctx) ctx.letterSpacing = `${Math.round(h * 0.03)}px`
+    ctx.fillText('TONIGHT', w / 2, h * 0.53)
+    const title = `${who}${event.replace(/\n/g, ' ')}`.toUpperCase()
+    const size = Math.min(h * 0.24, (w * 0.9) / (title.length * 0.62))
+    ctx.font = `900 ${Math.round(size)}px 'Archivo', sans-serif`
+    if ('letterSpacing' in ctx) ctx.letterSpacing = '0px'
+    ctx.fillStyle = '#7dff1e'
+    ctx.shadowColor = 'rgba(125,255,30,0.8)'
+    ctx.shadowBlur = 30
+    ctx.fillText(title, w / 2, h * 0.76)
+    ctx.shadowBlur = 0
+  })
 }
 
 /** A side panel: the partner's logo, or the TrackWrapped mark when there's no partner */
@@ -382,7 +474,10 @@ export function createExterior(o: ExteriorOptions): IntroScene {
       `,
     }),
   )
-  const glow = new THREE.Mesh(keep(new THREE.CylinderGeometry(1, 1.05, 70, 96, 1, true)), glowMaterial)
+  const glow = new THREE.Mesh(
+    keep(new THREE.CylinderGeometry(1, 1.05, 70, 96, 1, true)),
+    glowMaterial,
+  )
   glow.scale.set(A * ROOF_IN, 1, B * ROOF_IN)
   glow.position.y = H + 4 + 35
   scene.add(glow)
@@ -392,7 +487,10 @@ export function createExterior(o: ExteriorOptions): IntroScene {
   const lampPositions = new Float32Array(lampCount * 3)
   for (let i = 0; i < lampCount; i++) {
     const a = (i / lampCount) * Math.PI * 2
-    lampPositions.set([A * (ROOF_IN + 0.015) * Math.cos(a), H + 4.6, B * (ROOF_IN + 0.015) * Math.sin(a)], i * 3)
+    lampPositions.set(
+      [A * (ROOF_IN + 0.015) * Math.cos(a), H + 4.6, B * (ROOF_IN + 0.015) * Math.sin(a)],
+      i * 3,
+    )
   }
   const lampGeometry = keep(new THREE.BufferGeometry())
   lampGeometry.setAttribute('position', new THREE.BufferAttribute(lampPositions, 3))
@@ -428,12 +526,50 @@ export function createExterior(o: ExteriorOptions): IntroScene {
   )
 
   // ---- The big screen over the main gate, the partner's panels either side
-  const screenMap = keep(screenTexture(o.event, o.sex))
-  const screenMaterial = keep(new THREE.MeshBasicMaterial({ map: screenMap, toneMapped: false }))
+  // Two pictures and an LED wipe between them: a bright scan line sweeps down, the new one behind it
+  const eventMap = keep(screenTexture(o.event, o.sex))
+  const athleteMap = o.athlete ? keep(athleteTexture(o.athlete)) : eventMap
+  const screenWipe = { value: 0 }
+  const screenMaterial = keep(
+    new THREE.ShaderMaterial({
+      uniforms: {
+        uFrom: { value: eventMap },
+        uTo: { value: athleteMap },
+        uWipe: screenWipe,
+        uTime: time,
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform sampler2D uFrom;
+        uniform sampler2D uTo;
+        uniform float uWipe;
+        uniform float uTime;
+        varying vec2 vUv;
+        void main() {
+          // The wipe runs top to bottom: above the line the new picture, below it the old
+          float edge = 1.0 - uWipe * 1.2;
+          float shown = step(edge, vUv.y);
+          vec3 col = mix(texture2D(uFrom, vUv).rgb, texture2D(uTo, vUv).rgb, shown);
+          float line = exp(-abs(vUv.y - edge) * 90.0) * step(0.001, uWipe) * step(uWipe, 0.999);
+          col += vec3(0.6, 1.0, 0.5) * line * 1.4;
+          // A flicker while it switches, like a big screen changing source
+          float switching = step(0.001, uWipe) * step(uWipe, 0.999);
+          col *= 1.0 - switching * 0.25 * step(0.5, fract(uTime * 23.0));
+          gl_FragColor = vec4(col * 0.85, 1.0);
+        }
+      `,
+    }),
+  )
   const screen = new THREE.Mesh(keep(new THREE.PlaneGeometry(26, 10.8)), screenMaterial)
   screen.position.set(0, 15.6, B + 0.7)
   scene.add(screen)
-  const screenFrame = new THREE.Mesh(keep(new THREE.BoxGeometry(27.2, 12, 0.6)), keep(new THREE.MeshBasicMaterial({ color: 0x020302 })))
+  const screenFrame = new THREE.Mesh(
+    keep(new THREE.BoxGeometry(27.2, 12, 0.6)),
+    keep(new THREE.MeshBasicMaterial({ color: 0x020302 })),
+  )
   screenFrame.position.set(0, 15.6, B + 0.3)
   scene.add(screenFrame)
   const panelMap = keep(panelTexture())
@@ -557,7 +693,10 @@ export function createExterior(o: ExteriorOptions): IntroScene {
     // Mostly on the main gate's side, where the plaza shot looks
     const front = hash(i + 0.4) < 0.75
     const angle = front ? Math.PI / 2 + (hash(i + 0.1) - 0.5) * 1.1 : hash(i + 0.1) * Math.PI * 2
-    fanSeeds.set([angle, 1.03 + hash(i + 0.2) * 0.75, 0.9 + hash(i + 0.6) * 0.7, hash(i + 0.8)], i * 4)
+    fanSeeds.set(
+      [angle, 1.03 + hash(i + 0.2) * 0.75, 0.9 + hash(i + 0.6) * 0.7, hash(i + 0.8)],
+      i * 4,
+    )
   }
   const fanGeometry = keep(new THREE.InstancedBufferGeometry())
   const quad = new THREE.PlaneGeometry(0.55, 1.75).translate(0, 0.875, 0)
@@ -619,49 +758,26 @@ export function createExterior(o: ExteriorOptions): IntroScene {
     ),
   )
 
-  // ---- The camera: three cuts
-  const eye = new THREE.Vector3()
-  const look = new THREE.Vector3()
-  function shot(t: number) {
-    if (t < CUTS[1]!) {
-      // 1. Aerial: in over the city, the crown of lights ahead
-      const k = easeInOutCubic(progress(t, CUTS[0]!, CUTS[1]!))
-      eye.set(lerp(-250, -125, k), lerp(150, 92, k), lerp(430, 265, k))
-      look.set(lerp(-15, 0, k), lerp(22, 10, k), 0)
-      return lerp(baseFov * 0.8, baseFov * 0.74, k)
-    }
-    if (t < CUTS[2]!) {
-      // 2. The plaza: low, tracking past the fans with the screen above
-      const k = easeOutCubic(progress(t, CUTS[1]!, CUTS[2]!))
-      eye.set(lerp(-30, -9, k), lerp(1.5, 1.9, k), lerp(B + 46, B + 36, k))
-      look.set(lerp(-6, 0, k), 13.5, B)
-      return baseFov
-    }
-    // 3. The crane: up the facade, over the roof, down into the bowl
-    const k = easeInOutCubic(progress(t, CUTS[2]!, EXTERIOR_SECONDS))
-    eye.set(lerp(20, 2, k), lerp(5, H + 58, k), lerp(B + 30, B + 6, k))
-    look.set(0, lerp(18, 0, k), lerp(B, -18, k))
-    return lerp(baseFov, baseFov * 0.92, k)
-  }
+  // ---- The camera: one continuous flight along the keyframes
+  const eyeOut = [0, 0, 0]
+  const lookOut = [0, 0, 0]
+  const fovOut = [0]
 
   function update(t: number): FrameFx {
     time.value = t
-    camera.fov = shot(t)
-    camera.position.copy(eye)
-    camera.lookAt(look)
+    spline(t, (key) => key.eye, eyeOut)
+    spline(t, (key) => key.look, lookOut)
+    spline(t, (key) => [key.fov], fovOut)
+    camera.position.set(eyeOut[0]!, eyeOut[1]!, eyeOut[2]!)
+    camera.lookAt(lookOut[0]!, lookOut[1]!, lookOut[2]!)
+    camera.fov = baseFov * fovOut[0]!
     camera.updateProjectionMatrix()
-    // A soft flash on each cut, like a broadcast switching cameras
-    const sinceCut = Math.min(...CUTS.slice(1).map((cut) => (t >= cut ? t - cut : Infinity)))
-    const cut = Number.isFinite(sinceCut) ? Math.exp(-sinceCut * 10) : 0
-    // The wall of light fades as the crane rises through it, so the bowl itself shows
-    const rising = progress(t, CUTS[2]! + 0.6, EXTERIOR_SECONDS - 0.8)
+    // The big screen: tonight's event, then the athlete to beat
+    screenWipe.value = progress(t, SCREEN_SWITCH, SCREEN_SWITCH + 0.5)
+    // The wall of light fades as the camera climbs through it, so the bowl itself shows
+    const rising = progress(t, 7.8, EXTERIOR_SECONDS - 0.6)
     glowMaterial.uniforms.uLevel!.value = (0.85 + 0.15 * Math.sin(t * 1.7)) * (1 - 0.85 * rising)
-    return {
-      flash: cut * 0.18,
-      zoomBlur: 0,
-      aberration: cut * 0.004,
-      bloom: 0.75,
-    }
+    return { flash: 0, zoomBlur: 0, aberration: 0, bloom: 0.75 }
   }
 
   return {

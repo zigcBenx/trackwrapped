@@ -42,7 +42,11 @@ const INTROS: Record<string, DisciplineIntro> = {
   outside: {
     label: 'OUTSIDE',
     tagline: 'The stadium from outside.',
-    create: () => ({ ...createExterior({ event: '100M', sex: 'M' }), calls: [], titleAt: 1e9 }),
+    create: () => ({
+      ...createExterior({ event: '100M', sex: 'M', athlete: { name: 'Žiga Benko', country: 'SLO', mark: '10.38' } }),
+      calls: [],
+      titleAt: 1e9,
+    }),
   },
   steeple: {
     label: 'STEEPLE',
