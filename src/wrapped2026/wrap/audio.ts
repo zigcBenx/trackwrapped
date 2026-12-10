@@ -94,6 +94,7 @@ export function createStadiumAudio() {
     for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
     startBed()
     void loadGun()
+    void loadAnnouncer()
   }
 
   /*
@@ -111,6 +112,99 @@ export function createStadiumAudio() {
     } catch {
       gunSample = null
     }
+  }
+
+  /*
+   * The stadium announcer's welcome, one read for every discipline: "Ladies and gentlemen, welcome to
+   * TrackWrapped twenty twenty-six! Tonight... the athlete to beat!" (generated speech, OpenAI gpt-audio via
+   * OpenRouter, voice "ash"). Loaded with the gun; if it isn't there in time, the outside plays without it.
+   */
+  let announcerSample: AudioBuffer | null = null
+  /** When the welcome was asked for before the file arrived: it still plays if it lands soon after */
+  let announcerWanted = 0
+  async function loadAnnouncer() {
+    try {
+      const response = await fetch('/sounds/announcer.mp3')
+      if (!response.ok || !ctx) return
+      announcerSample = await ctx.decodeAudioData(await response.arrayBuffer())
+      if (announcerWanted && performance.now() - announcerWanted < 1800) announce()
+    } catch {
+      announcerSample = null
+    }
+    announcerWanted = 0
+  }
+  let announcerOut: GainNode | null = null
+
+  /**
+   * The voice through the stadium PA: horn speakers (no deep lows or airy highs, a little driven),
+   * the delayed speakers further round the bowl, and the whole stand ringing after it.
+   */
+  function announce(level = 1) {
+    if (!ctx || !master) return
+    if (!announcerSample) {
+      announcerWanted = performance.now()
+      return
+    }
+    announcerWanted = 0
+    hushAnnouncer(0)
+    const t = now()
+    const source = ctx.createBufferSource()
+    source.buffer = announcerSample
+    const out = ctx.createGain()
+    out.gain.value = level
+    out.connect(master)
+    announcerOut = out
+    const low = ctx.createBiquadFilter()
+    low.type = 'highpass'
+    low.frequency.value = 220
+    const high = ctx.createBiquadFilter()
+    high.type = 'lowpass'
+    high.frequency.value = 5200
+    const horn = ctx.createBiquadFilter()
+    horn.type = 'peaking'
+    horn.frequency.value = 1900
+    horn.gain.value = 5
+    horn.Q.value = 0.9
+    const drive = ctx.createWaveShaper()
+    drive.curve = softClip()
+    const pre = ctx.createGain()
+    pre.gain.value = 0.55
+    const voice = ctx.createGain()
+    voice.gain.value = 1.1
+    source.connect(low).connect(high).connect(horn).connect(pre).connect(drive).connect(voice).connect(out)
+    // The far speakers, a beat behind and duller
+    for (const [delay, gain, cutoff] of [
+      [0.085, 0.32, 3400],
+      [0.19, 0.2, 2400],
+      [0.33, 0.1, 1700],
+    ] as const) {
+      const echo = ctx.createDelay(1)
+      echo.delayTime.value = delay
+      const tone = ctx.createBiquadFilter()
+      tone.type = 'lowpass'
+      tone.frequency.value = cutoff
+      const amount = ctx.createGain()
+      amount.gain.value = gain
+      voice.connect(echo).connect(tone).connect(amount).connect(out)
+    }
+    const verb = ctx.createConvolver()
+    verb.buffer = stadiumReverb()
+    const wet = ctx.createGain()
+    wet.gain.value = 0.28
+    voice.connect(verb).connect(wet).connect(out)
+    source.start(t)
+  }
+
+  /** Fade the announcer out (a skip): over `seconds`, or cut at once */
+  function hushAnnouncer(seconds = 0.4) {
+    announcerWanted = 0
+    if (!ctx || !announcerOut) return
+    const out = announcerOut
+    announcerOut = null
+    out.gain.cancelScheduledValues(ctx.currentTime)
+    out.gain.setValueAtTime(out.gain.value, ctx.currentTime)
+    out.gain.linearRampToValueAtTime(0, ctx.currentTime + Math.max(0.01, seconds))
+    window.setTimeout(() => out.disconnect(), (seconds + 3.5) * 1000)
   }
 
   function noiseBurst(at: number, duration: number, filter: BiquadFilterType, frequency: number, level: number, q = 1) {
@@ -373,6 +467,8 @@ export function createStadiumAudio() {
 
   return {
     unlock,
+    announce,
+    hushAnnouncer,
     get muted() {
       return muted
     },

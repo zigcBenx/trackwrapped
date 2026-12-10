@@ -311,7 +311,7 @@ onMounted(async () => {
         </template>
         Starting gun:
         <a href="https://commons.wikimedia.org/wiki/File:9_mm_gunshot-mike-koenig-123.wav" target="_blank" rel="noopener">Mike Koenig</a>
-        (CC BY-SA 4.0).
+        (CC BY-SA 4.0). Stadium announcer: an AI-generated voice (OpenAI).
       </p>
     </section>
 

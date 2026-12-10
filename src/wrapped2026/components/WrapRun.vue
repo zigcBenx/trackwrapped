@@ -665,7 +665,7 @@ function onTap(event: PointerEvent) {
   const t = player.time
   switch (phase.value) {
     case 'exterior':
-      leaveExterior()
+      leaveExterior(true)
       break
     case 'intro':
       // Returning players can skip: to the start list, to their own lane, then to the blocks
@@ -753,8 +753,9 @@ async function showExterior() {
   phase.value = 'exterior'
   exteriorOn.value = true
   player.hold(true)
-  // The crowd inside, muffled by the walls
+  // The crowd inside, muffled by the walls, and the announcer welcoming everyone in
   audio.setCrowd(0.3)
+  cue(250, () => phase.value === 'exterior' && audio.announce())
   await nextTick()
   if (!exteriorCanvas.value) return void beginIntro()
   try {
@@ -772,9 +773,11 @@ async function showExterior() {
   }
 }
 
-function leaveExterior() {
+/** Into the stadium. On a skip the announcer stops; at the natural end the announcer's last words ring on over the intro */
+function leaveExterior(skipped = false) {
   if (phase.value !== 'exterior') return
   exteriorOut.value = true
+  if (skipped) audio.hushAnnouncer(0.5)
   beginIntro()
   cue(500, () => {
     exteriorPlayer?.dispose()
