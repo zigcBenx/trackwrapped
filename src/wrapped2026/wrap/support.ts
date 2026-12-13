@@ -98,7 +98,14 @@ export function checkSeason(all: Performance[]): SeasonCheck {
     group.push(result)
     groups.set(result.discipline, group)
   }
-  const main = [...groups.entries()].sort((a, b) => b[1].length - a[1].length)[0]
+  // Ranked the way the wrap picks its event (api/_lib/wrap.js): a combined event counts four times, the
+  // legs inside one (rounds "CE", "CE1"…) don't count as that event on its own, outdoors wins ties
+  const isCombined = (name: string) => /^(Decathlon|Heptathlon|Pentathlon|Octathlon)\b/i.test(name)
+  const weight = ([name, group]: [string, Performance[]]) =>
+    group.filter((r) => isCombined(name) || !/^CE/i.test(r.race ?? '')).length * (isCombined(name) ? 4 : 1) +
+    (group.filter((r) => !r.location?.indoor).length / group.length > 0.5 ? 0.5 : 0)
+  const ranked = [...groups.entries()].sort((a, b) => weight(b) - weight(a))
+  const main = ranked[0]
   let best: string | null = null
   if (main) {
     const legal = main[1].filter((r) => r.legal && r.performanceValue)
@@ -110,7 +117,7 @@ export function checkSeason(all: Performance[]): SeasonCheck {
     empty: results.length === 0,
     playable: results.some((r) => isPlayable(r.discipline)),
     playableLabel: (() => {
-      const playable = [...groups.entries()].filter(([name]) => isPlayable(name)).sort((a, b) => b[1].length - a[1].length)[0]
+      const playable = ranked.find(([name]) => isPlayable(name))
       return playable ? shortDiscipline(playable[0]) : null
     })(),
     main: main?.[0] ?? null,
