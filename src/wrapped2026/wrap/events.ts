@@ -34,8 +34,13 @@ export interface WrapEvent {
   steeple?: SteepleSpec
   /** Seconds of race time from the gun (or the first stride) to the line, the board or the release */
   runTime: number
-  /** A combined event: the race is its last leg (the decathlon's 1500m), the season told in points */
-  combined?: { name: string; final: string }
+  /** A combined event: the season told in points */
+  combined?: { name: string }
+  /**
+   * A combined event's medley: this run (out of the blocks, then a flight of hurdles) cuts to the runway
+   * for this jump, which ends it
+   */
+  medley?: WrapEvent
 }
 
 /** Past one lap: the early laps fly by, the last one's run for real (see the race scene) */
@@ -57,9 +62,21 @@ function distanceRace(key: string, title: string, distance: number, runTime: num
   return { key, kind: 'run', title, distance, bend: true, runTime, ...(steeple ? { steeple } : {}) }
 }
 
-/** The last leg of a combined event, raced like any distance race */
-function combinedRace(key: string, title: string, final: string, distance: number, runTime: number): WrapEvent {
-  return { ...distanceRace(key, title, distance, runTime), combined: { name: key, final } }
+/**
+ * A combined event plays as a medley of it: the gun and the sprint, a flight of hurdles in the second
+ * half of the straight, then a cut to the long jump runway, where the take-off ends it
+ */
+function combinedMedley(key: string, title: string, women: boolean): WrapEvent {
+  return {
+    key,
+    kind: 'run',
+    title,
+    distance: 100,
+    hurdles: women ? { count: 5, first: 42, spacing: 8.5, height: 0.838 } : { count: 5, first: 42, spacing: 9.14, height: 1.067 },
+    runTime: 3.9,
+    combined: { name: key },
+    medley: { key: 'Long Jump', kind: 'jump', style: 'longJump', title: 'LONG JUMP', distance: 48, runTime: 3.2 },
+  }
 }
 
 const hurdles = (count: number, first: number, spacing: number, height: number): HurdleSpec => ({ count, first, spacing, height })
@@ -180,13 +197,13 @@ export function eventFor(discipline: string, sex: 'M' | 'W' | null | undefined):
       return { key: 'Shot Put', kind: 'throw', style: 'shot', title: 'SHOT PUT', distance: 5, runTime: 7.3 }
     // Combined events race their last leg: the decathlon's 1500m, the heptathlon's 800m (indoors, the men's 1000m)
     case 'Decathlon':
-      return combinedRace('Decathlon', 'DECATHLON', '1500m', 1500, 10.0)
+      return combinedMedley('Decathlon', 'DECATHLON', women)
     case 'Heptathlon':
-      return women ? combinedRace('Heptathlon', 'HEPTATHLON', '800m', 800, 8.6) : combinedRace('Heptathlon', 'HEPTATHLON', '1000m', 1000, 9.2)
+      return combinedMedley('Heptathlon', 'HEPTATHLON', women)
     case 'Pentathlon':
-      return women ? combinedRace('Pentathlon', 'PENTATHLON', '800m', 800, 8.6) : combinedRace('Pentathlon', 'PENTATHLON', '1000m', 1000, 9.2)
+      return combinedMedley('Pentathlon', 'PENTATHLON', women)
     case 'Octathlon':
-      return combinedRace('Octathlon', 'OCTATHLON', '1000m', 1000, 9.2)
+      return combinedMedley('Octathlon', 'OCTATHLON', women)
     case 'Hammer Throw':
       // The same walk in and spin, the hammer swinging round in front of you
       return { key: 'Hammer Throw', kind: 'throw', style: 'hammer', title: 'HAMMER', distance: 5, runTime: 7.3 }

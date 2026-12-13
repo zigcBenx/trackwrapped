@@ -22,10 +22,18 @@ const props = defineProps<{
   rule?: { title: [string, string]; text: string; warn: string; moment: string; cue?: string; start?: string; note?: string }
   /** The steeplechase: one more tap, at the water jump */
   steeple?: boolean
+  /** A combined event's medley: the gun, the hurdles, then the long jump board */
+  medley?: boolean
 }>()
 
 /** The only rule, per event */
-const rule = props.rule ?? {
+const MEDLEY_RULE = {
+  title: ['Tap when the', 'gun fires'] as [string, string],
+  text: 'The race runs itself, over the hurdles. Then the long jump: tap again right on the board.',
+  warn: 'Tap too early and it’s a false start.',
+  moment: 'take off',
+}
+const rule = props.rule ?? (props.medley ? MEDLEY_RULE : undefined) ?? {
   run: {
     title: ['Tap when the', 'gun fires'],
     text: 'That’s it. The race runs itself. Tap once more to dip at the finish line.',
@@ -58,7 +66,9 @@ const howTo = computed(() => {
       { icon: 'gun' as HowIcon, title: 'Tap when the gun fires', text: 'Not before it: that’s a false start.', tap: true },
       season,
       ...(props.steeple ? [{ icon: 'water' as HowIcon, title: 'Tap “Jump!” at the water', text: 'Miss it and you’re going in.', tap: true }] : []),
-      { icon: 'finish' as HowIcon, title: 'Tap “Dip!” at the line', text: 'Time it right to win the photo finish.', tap: true },
+      props.medley
+        ? { icon: 'target' as HowIcon, title: 'Tap “Jump!” on the board', text: 'After the hurdles, the long jump. Too late is a red flag.', tap: true }
+        : { icon: 'finish' as HowIcon, title: 'Tap “Dip!” at the line', text: 'Time it right to win the photo finish.', tap: true },
     ]
     return { headline: [props.steeple ? 'Three taps.' : 'Two taps.', 'One season.'], steps }
   }

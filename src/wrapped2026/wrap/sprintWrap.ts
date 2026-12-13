@@ -354,7 +354,12 @@ function drawPlate(lane: number, entry: { name: string; country?: string | null;
 
 // ---- The composed wrap scene
 
-export function createSprintWrap(stats: WrapStats, event: WrapEvent) {
+export function createSprintWrap(
+  stats: WrapStats,
+  event: WrapEvent,
+  /** A part of a medley: its share of the story, and where its gates fall in the whole count ("4 / 5") */
+  options: { chapters?: Chapter[]; numbering?: { from: number; total: number } } = {},
+) {
   const distance = event.distance
   // A slower run than the intro leaves room for a burst between each gate. Straights open on the
   // start list; laps pause behind the blocks for the profile instead. Jumps and throws have their own run-ups.
@@ -376,11 +381,12 @@ export function createSprintWrap(stats: WrapStats, event: WrapEvent) {
   const T = race.timeline
   const field = event.kind !== 'run'
   // The season's chapters in calendar order, spread along the run
-  const chapters = buildStory(stats, field ? 8 : chaptersFor(distance), event.kind)
+  const chapters = options.chapters ?? buildStory(stats, field ? 8 : chaptersFor(distance), event.kind)
   const span = race.finishS - race.startS
   // Each gate must stand closer than the next stop, or you'd arrive at the next stop still facing it.
   // On a short runway they stand closer, and smaller, so they look the same size as on the track.
-  const spacing = (0.76 * span) / Math.max(1, chapters.length - 1)
+  // (A runway with only a few of them still spaces its gates as if it had eight, so they're never on top of the board)
+  const spacing = (0.76 * span) / Math.max(1, (field ? Math.max(8, chapters.length) : chapters.length) - 1)
   const gateAhead = field ? Math.min(6, spacing * 0.75) : 9
   // A touch smaller on the runway: the field is narrow and the gate's edges would crop on a phone
   const gateScale = (gateAhead / 9) * (field ? 0.9 : 1)
@@ -397,7 +403,8 @@ export function createSprintWrap(stats: WrapStats, event: WrapEvent) {
 
   const gateGeometry = new THREE.PlaneGeometry(GATE_W, GATE_H)
   const gates = checkpoints.map((checkpoint) => {
-    const texture = drawGate(checkpoint.chapter, checkpoints.indexOf(checkpoint), checkpoints.length)
+    const index = checkpoints.indexOf(checkpoint)
+    const texture = drawGate(checkpoint.chapter, (options.numbering?.from ?? 0) + index, options.numbering?.total ?? checkpoints.length)
     const uniforms = { uMap: { value: texture }, uLevel: { value: 0 }, uTime: { value: 0 } }
     const material = new THREE.ShaderMaterial({
       uniforms,
@@ -439,7 +446,7 @@ export function createSprintWrap(stats: WrapStats, event: WrapEvent) {
   ghost.root.traverse((object) => (object.renderOrder = 11))
   race.scene.add(ghost.root)
   // Your rival (or your SB) joins for the last chapter and races you to the line
-  const nemesisAt = checkpoints[checkpoints.length - 1]!.time
+  const nemesisAt = checkpoints[checkpoints.length - 1]?.time ?? Infinity
 
   // Start list: you in lane 4, real opponents around you
   const plateGeometry = new THREE.PlaneGeometry(1.12, 0.66)

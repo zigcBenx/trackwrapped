@@ -4,6 +4,7 @@ import { createIntroPlayer, type IntroPlayer } from '../intro/engine'
 import { createExterior, EXTERIOR_SECONDS } from '../intro/scenes/exterior'
 import { clamp01, easeOutCubic, easeOutExpo, fadeWindow, lerp, progress } from '../intro/math'
 import { createSprintWrap, type SprintWrap } from '../wrap/sprintWrap'
+import { createMedleyWrap } from '../wrap/medleyWrap'
 import { createStadiumAudio } from '../wrap/audio'
 import { ordinal, points, reactionTier, sbText, WORLD_CLASS_REACTION, type WrapStats } from '../wrap/stats'
 import { cardBlob, renderTourCard, shareCard, shareCards } from '../wrap/shareCards'
@@ -157,18 +158,15 @@ const LEG_LABELS: Record<string, string> = {
 const board = (() => {
   const combined = props.stats.combined
   if (!combined || !props.event.combined) return null
-  const legs = combined.best.legs
-  const final = combined.order[combined.order.length - 1] ?? props.event.combined.final
-  const done = legs.filter((leg) => leg.event !== final)
-  // Needs the whole first part of it: a scoreboard with holes in it isn't one
-  if (done.length < combined.order.length - 1 || !done.length) return null
+  const done = combined.best.legs
+  // Needs every event of it: a scoreboard with holes in it isn't one
+  if (done.length < combined.order.length || !done.length) return null
   const scored = done.every((leg) => leg.points !== null)
   return {
     where: [combined.best.city, combined.best.place ? `${points(combined.best.total)} pts · ${ordinal(combined.best.place)}` : `${points(combined.best.total)} pts`]
       .filter(Boolean)
       .join(' · '),
     legs: done.map((leg) => ({ label: LEG_LABELS[leg.event] ?? leg.event, mark: leg.mark ?? '—', points: leg.points })),
-    final: LEG_LABELS[final] ?? final,
     after: scored ? done.reduce((sum, leg) => sum + (leg.points ?? 0), 0) : null,
     count: done.length,
   }
@@ -198,6 +196,8 @@ const photo = createPhotoFinish()
 /** The photo-finish print, once captured */
 const photoUrl = ref<string | null>(null)
 let wrap: SprintWrap | null = null
+/** The medley: when the track cuts to the runway */
+let cutAt: number | null = null
 let player: IntroPlayer | null = null
 /** The stadium from outside, before going in: its own short scene on a canvas over the stage */
 let exteriorPlayer: IntroPlayer | null = null
@@ -235,15 +235,29 @@ const cueTimers: number[] = []
 const cue = (ms: number, fn: () => void) => cueTimers.push(window.setTimeout(fn, ms))
 
 const event = props.event
+/** How it starts (the gun, or the first stride on the runway) */
 const kind = event.kind
-const action = actionFor(event)
+/** What ends it: a combined event's medley starts on the gun and ends at the long jump board */
+const endEvent = event.medley ?? event
+const endKind = endEvent.kind
+/** The words at the start (the gun) and at the end (the dip, the board) */
+const startAction = actionFor(event)
+const action = actionFor(endEvent)
 /** Jumps and throws: the words and the scoring for this event */
-const rules = kind === 'run' ? null : FIELD_RULES[event.style ?? (kind === 'jump' ? 'longJump' : 'javelin')]
+const rules = endKind === 'run' ? null : FIELD_RULES[endEvent.style ?? (endKind === 'jump' ? 'longJump' : 'javelin')]
+/** The medley's jump: their long jump in their best combined event (else their best one in any) */
+const medleyMark = (() => {
+  if (!event.medley) return null
+  const combined = props.stats.combined
+  const mark = (legs?: Array<{ event: string; mark: string | null }>) => Number.parseFloat(legs?.find((leg) => leg.event === 'Long Jump')?.mark ?? '')
+  const value = mark(combined?.best.legs)
+  return Number.isFinite(value) ? value : Number.isFinite(mark(combined?.legBests)) ? mark(combined?.legBests) : null
+})()
 const label = event.title
 const titleSize = `min(${Math.min(24, 86 / (label.length * 0.8)).toFixed(1)}vw, 14vh, 10rem)`
 /** Runs: "On your marks" / "Set" (distance races: called to the line, then marks). The runway: "On the runway" / "Ready" */
 const distance = isDistance(event)
-const callTexts = rules ? rules.calls : distance ? ['Line up', 'On your marks'] : ['On your marks', 'Set']
+const callTexts = kind !== 'run' && rules ? rules.calls : distance ? ['Line up', 'On your marks'] : ['On your marks', 'Set']
 /** Distance races: laps left, for the lap board (0: none shown) */
 const lapsLeft = ref(0)
 const lapText = computed(() => (lapsLeft.value === 1 ? 'Bell lap' : `${lapsLeft.value} laps to go`))
@@ -351,7 +365,7 @@ function openProfile() {
         if (leg.points !== null) countUp((tallyTarget += leg.points), 300)
       }),
     )
-    // The last event, still to run: the stadium knows what's coming
+    // The total's in: the stadium knows what's coming
     cue(900 + board.legs.length * BOARD_ROW_MS, () => profileOn.value && (audio.ping(), vibrate([20, 40, 20])))
     return
   }
@@ -415,7 +429,7 @@ const reactionReveal = computed(() => {
 function judgeField(tapTime: number) {
   if (!wrap || !rules) return
   const T = wrap.race.timeline
-  const sb = Number.parseFloat(props.stats.seasonBest) || fallbackMark(event.style, kind)
+  const sb = medleyMark ?? (Number.parseFloat(props.stats.seasonBest) || fallbackMark(endEvent.style, endKind))
   const scale = rules.scale
   const error = Number.isFinite(tapTime) ? tapTime - T.cross : Infinity
   let grade: string
@@ -448,7 +462,19 @@ function judgeField(tapTime: number) {
   result.value = {
     won,
     // Not "they take it": the rivalry gets its own card, the result stays about you
-    title: foul ? 'Red flag' : nemesis ? (won ? 'Rematch won' : 'So close') : won ? 'New season best' : 'Your SB holds',
+    title: foul
+      ? 'Red flag'
+      : nemesis
+        ? won
+          ? 'Rematch won'
+          : 'So close'
+        : event.medley
+          ? won
+            ? 'Further than ever'
+            : 'Your best holds'
+          : won
+            ? 'New season best'
+            : 'Your SB holds',
     detail: foul ? `${grade} · foul` : `${grade} · ${mark.toFixed(2)} m`,
   }
   return { foul, mark, won }
@@ -482,7 +508,7 @@ function showPhoto(canvas: HTMLCanvasElement | null) {
 
 function judgeDip(tapTime: number | null) {
   if (!wrap || dipped) return
-  if (kind !== 'run') {
+  if (endKind !== 'run') {
     dipped = true
     dipPrompt.value = false
     const outcome = judgeField(tapTime ?? Number.NaN)
@@ -494,7 +520,7 @@ function judgeDip(tapTime: number | null) {
       photo.compose({
         heading: (rules?.moment ?? 'Release').toUpperCase(),
         name: props.stats.athleteName,
-        discipline: event.key,
+        discipline: event.medley ? `${event.key} · ${endEvent.key}` : event.key,
         mark: outcome && !outcome.foul ? outcome.mark.toFixed(2) : props.stats.seasonBest,
         verdict,
       })
@@ -938,6 +964,12 @@ function onFrame(t: number) {
     if (crossed(lastT, t, T.lanes)) audio.zoom()
     for (let lane = 0; lane < 8; lane++) if (crossed(lastT, t, T.lanes + 0.9 + lane * 0.06)) audio.blip(lane)
     for (const checkpoint of wrap.checkpoints) if (crossed(lastT, t, checkpoint.passTime)) audio.shatter()
+    // The medley: off the track and onto the runway in a flash
+    if (cutAt !== null && crossed(lastT, t, cutAt)) {
+      audio.whoosh()
+      audio.roar(0.6, 2.5)
+      vibrate([20, 30, 20])
+    }
     // The whole stadium erupts as you cross the line
     if (crossed(lastT, t, T.cross)) audio.roar(1, 6.5)
   }
@@ -1013,7 +1045,7 @@ function onFrame(t: number) {
   // The photo-finish streak records while you dip toward the line
   if (photo.active && (phase.value === 'dip' || phase.value === 'finish') && t >= T.cross - 0.45 && !photo.captured) photo.sample()
 
-  if (kind === 'run' && !photoFlashed && (phase.value === 'dip' || phase.value === 'finish') && t >= T.cross) {
+  if (endKind === 'run' && !photoFlashed && (phase.value === 'dip' || phase.value === 'finish') && t >= T.cross) {
     photoFlashed = true
     photoFlash.value = true
     audio.shutter()
@@ -1106,7 +1138,11 @@ onMounted(async () => {
   }
   await ensureFonts()
   if (!canvas.value) return
-  wrap = createSprintWrap(props.stats, event)
+  if (event.medley) {
+    const medley = createMedleyWrap(props.stats, event)
+    cutAt = medley.cutAt
+    wrap = medley
+  } else wrap = createSprintWrap(props.stats, event)
   const T = wrap.race.timeline
   stops = [
     // Freeze-frame just out of the blocks for the reaction reveal
@@ -1178,7 +1214,8 @@ onBeforeUnmount(() => {
     <WrapOnboarding
       v-if="phase === 'enter'"
       :kind="kind"
-      :rule="rules ? { ...rules.rule, cue: rules.cue, start: rules.start, note: rules.note } : undefined"
+      :medley="Boolean(event.medley)"
+      :rule="kind !== 'run' && rules ? { ...rules.rule, cue: rules.cue, start: rules.start, note: rules.note } : undefined"
       :steeple="Boolean(event.steeple)"
       :request-camera="requestCamera"
       @song="(uri) => (spotify?.choose(uri), void songInfo(uri))"
@@ -1197,20 +1234,14 @@ onBeforeUnmount(() => {
             <span class="leg-mark">{{ leg.mark }}</span>
             <span v-if="leg.points !== null" class="leg-points">{{ leg.points }}</span>
           </li>
-          <li class="leg leg-final" :style="{ animationDelay: `${900 + board.legs.length * BOARD_ROW_MS}ms` }">
-            <span class="leg-no">{{ board.legs.length + 1 }}</span>
-            <span class="leg-event">{{ board.final }}</span>
-            <span class="leg-mark">To run</span>
-            <span class="leg-points">?</span>
-          </li>
         </ol>
         <p v-if="board.after !== null" class="scoreboard-total">
-          <span>After {{ board.count }}</span>
+          <span>{{ board.count }} events</span>
           <strong>{{ points(tally) }}</strong>
           <span>pts</span>
         </p>
         <p class="scoreboard-quip" :style="{ animationDelay: `${1300 + board.legs.length * BOARD_ROW_MS}ms` }">
-          The {{ board.final }} decides it.
+          Now live it again: the gun, the hurdles, the board.
         </p>
       </div>
       <ul v-else class="facts">
@@ -1233,9 +1264,9 @@ onBeforeUnmount(() => {
 
     <div v-if="phase === 'hold' || phase === 'gun'" class="gun-prompt">
       <span class="ring" aria-hidden="true" />
-      <p class="gun-prompt-title">{{ action.start }}</p>
+      <p class="gun-prompt-title">{{ startAction.start }}</p>
       <p class="gun-prompt-note">
-        {{ action.note }}
+        {{ startAction.note }}
       </p>
       <p v-if="challenge" class="challenge">Beat {{ challenge.from }}’s {{ challenge.reaction.toFixed(3) }}s</p>
     </div>
@@ -1291,7 +1322,7 @@ onBeforeUnmount(() => {
     <div v-if="splashed" class="splash-screen" aria-hidden="true"><p>Splash!</p></div>
 
     <div ref="resultEl" class="result" :class="{ won: result?.won }">
-      <p class="eyebrow-text">{{ kind === 'run' ? 'Photo finish' : 'The measurement' }}</p>
+      <p class="eyebrow-text">{{ endKind === 'run' ? 'Photo finish' : 'The measurement' }}</p>
       <p class="result-title">{{ result?.title }}</p>
       <p class="result-detail">{{ result?.detail }}</p>
       <img v-if="photoUrl" class="result-photo" :src="photoUrl" alt="Your photo finish" />
@@ -2329,23 +2360,6 @@ p {
   color: var(--color-neon);
 }
 
-.leg-final {
-  margin-top: 4px;
-  border: 1px solid var(--color-neon);
-  border-radius: 6px;
-  padding: 5px 6px;
-  animation:
-    board-row 0.28s steps(4, end) both,
-    final-pulse 1.1s ease-in-out 0.4s infinite alternate;
-}
-
-.leg-final .leg-event,
-.leg-final .leg-mark {
-  color: var(--color-neon);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-}
-
 .scoreboard-total {
   display: flex;
   align-items: baseline;
@@ -2380,13 +2394,6 @@ p {
     opacity: 0;
     transform: translateY(-4px);
     filter: brightness(2.4);
-  }
-}
-
-@keyframes final-pulse {
-  to {
-    box-shadow: 0 0 18px rgba(125, 255, 30, 0.45);
-    background: rgba(125, 255, 30, 0.08);
   }
 }
 

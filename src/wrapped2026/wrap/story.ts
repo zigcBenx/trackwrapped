@@ -115,7 +115,7 @@ function termsFor(kind: EventKind, discipline?: string): Terms {
       fastest: 'best',
       people: name.replace(/on$/, 'etes'),
       first: name,
-      finale: "The last event decides it. *Don't miss the dip.*",
+      finale: "One jump left. *Hit the board.*",
       ghostWhere: 'in lane 3',
       aheadWord: 'ahead',
       better: 'higher',
@@ -497,7 +497,7 @@ function legsChapter(combined: CombinedSeason): Chapter | null {
     eyebrow: `YOUR ${upper(terms.legs ?? 'ten')} EVENTS · THE BEST OF EACH`,
     hero: upper(best.event),
     tag: `${best.mark} · ${best.points} PTS · YOUR BEST EVENT`,
-    story: `Your best of the ${terms.legs}: *${best.event}, ${best.mark}*. ${points(best.points)} points.${best1000} The one that hurts: *${weak.event}*, ${weak.points}. ${weak.event === final ? "And it's the one still to run." : 'Everyone has one.'}`,
+    story: `Your best of the ${terms.legs}: *${best.event}, ${best.mark}*. ${points(best.points)} points.${best1000} The one that hurts: *${weak.event}*, ${weak.points}. ${weak.event === final ? 'The last one, on empty legs.' : 'Everyone has one.'}`,
   }
 }
 
@@ -540,7 +540,7 @@ function field(stats: WrapStats): Chapter {
     eyebrow: 'ONE LAST THING · YOU VS THE FIELD',
     hero: String(stats.opponents),
     tag: 'OPPONENTS FACED',
-    story: `You beat *${stats.beatenAtLeastOnce ?? 0}* of them at least once, and nobody beat you twice. Last one standing: your *SB ${terms.show(stats.seasonBest)}*. ${terms.kind === 'run' ? 'Dip at the line.' : terms.kind === 'jump' ? 'Hit the board.' : 'Nail the release.'}`,
+    story: `You beat *${stats.beatenAtLeastOnce ?? 0}* of them at least once, and nobody beat you twice. Last one standing: your *SB ${terms.show(stats.seasonBest)}*. ${terms.points ? 'Hit the board.' : terms.kind === 'run' ? 'Dip at the line.' : terms.kind === 'jump' ? 'Hit the board.' : 'Nail the release.'}`,
   }
 }
 
