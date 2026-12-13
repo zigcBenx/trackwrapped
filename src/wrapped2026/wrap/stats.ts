@@ -62,7 +62,50 @@ export interface WrapStats {
   archetype: { title: string; line: string }
   /** Best reaction time from a race with official reaction times (championships, series meets) */
   raceReaction?: { seconds: number; competition: string }
+  /** Decathlon, heptathlon…: told in points, its last leg raced */
+  combined?: CombinedSeason | null
 }
+
+export interface CombinedLeg {
+  /** "100m", "Long Jump", "110mH" */
+  event: string
+  mark: string | null
+  /** Null when the legs couldn't be scored to add up to the official total */
+  points: number | null
+}
+
+export interface CombinedSeason {
+  event: string
+  /** The legs in the order they're contested */
+  order: string[]
+  /** The season-best one, rebuilt leg by leg */
+  best: { total: string; competition: string | null; city: string | null; date: string; place: number | null; legs: CombinedLeg[] }
+  /** The best mark in each leg, across all of them */
+  legBests: CombinedLeg[]
+  /** Legs contested this season */
+  events: number
+  totalPoints: number
+  days: number
+  /** What a point is worth: per cm in their long jump, per second in their last run */
+  rates: {
+    jump: { per: string; points: number } | null
+    final: { event: string; per: string; points: number } | null
+  }
+}
+
+/** Told in points (a decathlon, a heptathlon…) rather than in seconds or metres */
+export const inPoints = (stats: Pick<WrapStats, 'combined' | 'discipline'>) =>
+  Boolean(stats.combined) || /^(decathlon|heptathlon|pentathlon|octathlon)/i.test(stats.discipline)
+
+/** "8730" → "8,730" */
+export const points = (mark: string | number | null | undefined) => {
+  const value = Number(String(mark ?? '').replace(/[^0-9]/g, ''))
+  return Number.isFinite(value) && String(mark ?? '').trim() ? value.toLocaleString('en-US') : String(mark ?? '')
+}
+
+/** The season best as people say it: "10.38", "7.45", "8,730 pts" */
+export const sbText = (stats: Pick<WrapStats, 'combined' | 'discipline' | 'seasonBest'>) =>
+  inPoints(stats) ? `${points(stats.seasonBest)} pts` : stats.seasonBest
 
 export interface SeasonResult {
   date: string
@@ -161,7 +204,7 @@ export function closestCallStake(call: NonNullable<WrapStats['closestCall']>) {
 }
 
 /** The ghost you race at the line: your nemesis, or your own season best when there is none */
-export const ghostName = (stats: WrapStats) => stats.nemesis?.name ?? `SB ${stats.seasonBest}`
+export const ghostName = (stats: WrapStats) => stats.nemesis?.name ?? `SB ${sbText(stats)}`
 
 export type ReactionTier = 'Elite' | 'Pro' | 'Quick' | 'Decent' | 'Sleepy'
 

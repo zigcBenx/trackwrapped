@@ -8,7 +8,7 @@ import { createCrowd } from './crowd'
 import { createBoards, type Boards } from './boards'
 import { partner } from './partner'
 import { cornerBrackets, fitFont, NEON_CSS, setFont } from './draw'
-import type { WrapStats } from './stats'
+import { sbText, type WrapStats } from './stats'
 import { buildStory, chaptersFor, type Chapter, type ChapterKind, type Mood, type SeasonCurve } from './story'
 import type { WrapEvent } from './events'
 import { createFieldRun, type FieldOutcome } from './fieldRun'
@@ -446,7 +446,7 @@ export function createSprintWrap(stats: WrapStats, event: WrapEvent) {
   const plates: Array<{ lane: number; uniforms: { uMap: { value: THREE.Texture }; uLevel: { value: number }; uTime: { value: number } }; material: THREE.ShaderMaterial; texture: THREE.CanvasTexture }> = []
   if (stats.field?.length && T.sweep) {
     const entries = new Map<number, { name: string; country?: string | null; tag: string }>()
-    entries.set(OWN_LANE, { name: stats.athleteName, country: stats.country ?? null, tag: `You · SB ${stats.seasonBest}` })
+    entries.set(OWN_LANE, { name: stats.athleteName, country: stats.country ?? null, tag: `You · SB ${sbText(stats)}` })
     stats.field.slice(0, FIELD_LANES.length).forEach((entry, i) => entries.set(FIELD_LANES[i]!, entry))
     for (const [lane, entry] of entries) {
       const texture = drawPlate(lane, entry, lane === OWN_LANE)

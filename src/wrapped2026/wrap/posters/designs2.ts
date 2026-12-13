@@ -74,7 +74,7 @@ export function resultsBoard(ctx: CanvasRenderingContext2D, d: PosterData, photo
   ctx.fillStyle = 'rgba(255,176,46,0.6)'
   ctx.fillText('RK', cols[0]!, by + 130)
   ctx.fillText('DATE', cols[1]!, by + 130)
-  ctx.fillText(d.field ? 'MARK' : 'TIME', cols[2]!, by + 130)
+  ctx.fillText(d.unit === 'pts' ? 'POINTS' : d.field ? 'MARK' : 'TIME', cols[2]!, by + 130)
   ctx.fillText('PL', cols[3]!, by + 130)
   ctx.textAlign = 'right'
   if (!d.field) ctx.fillText('WIND', cols[4]!, by + 130)

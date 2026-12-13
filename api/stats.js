@@ -3,8 +3,8 @@ import { getAthlete } from './_lib/worldAthletics.js'
 
 /*
  * GET            2025's view totals (the 2025 app)
- * GET ?season=2026  the 2026 home page: wraps played, athletes, countries, the most watched wraps and
- *                   the fastest nations off the blocks
+ * GET ?season=2026  the 2026 home page: wraps played, athletes, countries, the most watched wraps, the
+ *                   fastest reactions (each athlete's wrap's best) and the fastest nations off the blocks
  * POST {type: 'play', athleteId, discipline, device}   a wrap started → { id }
  * POST {type: 'reaction', id, device, reaction}         that play's reaction to the gun
  *
@@ -58,7 +58,7 @@ async function totals2025(res) {
 async function home(res) {
   try {
     await ensurePlays()
-    const [totals, watched, nations] = await Promise.all([
+    const [totals, watched, reactions, nations] = await Promise.all([
       sql`
         SELECT COUNT(*) AS plays, COUNT(DISTINCT athlete_id) AS athletes, COUNT(DISTINCT country) AS countries
         FROM wrap_plays
@@ -69,6 +69,16 @@ async function home(res) {
         FROM wrap_plays
         GROUP BY athlete_id
         ORDER BY views DESC, MAX(created_at) DESC
+        LIMIT 5
+      `,
+      // The best start anyone has had in each athlete's wrap
+      sql`
+        SELECT athlete_id, MAX(athlete_name) AS name, MAX(country) AS country, MAX(discipline) AS discipline,
+          MIN(reaction) AS best
+        FROM wrap_plays
+        WHERE reaction BETWEEN ${REACTION_MIN} AND ${REACTION_MAX}
+        GROUP BY athlete_id
+        ORDER BY best ASC, MIN(created_at) ASC
         LIMIT 5
       `,
       sql`
@@ -95,6 +105,13 @@ async function home(res) {
         country: r.country,
         discipline: r.discipline,
         views: Number(r.views),
+      })),
+      reactions: reactions.rows.map((r) => ({
+        id: Number(r.athlete_id),
+        name: r.name,
+        country: r.country,
+        discipline: r.discipline,
+        best: Number(r.best),
       })),
       nations: nations.rows.map((r) => ({
         country: r.country,

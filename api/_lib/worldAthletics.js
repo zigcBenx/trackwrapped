@@ -124,12 +124,14 @@ function isTechnical(disciplineCode, performance) {
 
 // Track events in milliseconds, field events in centimeters, combined events in points
 function performanceToFloat(performance, technical) {
-  const normalized = performance.trim().replace(',', '.')
+  // "8,730" points: the comma groups thousands; otherwise it's a decimal comma
+  const normalized = /^\d{1,2},\d{3}$/.test(performance.trim()) ? performance.trim().replace(',', '') : performance.trim().replace(',', '.')
   if (normalized === '') return null
 
   if (technical) {
-    const num = Number(normalized)
-    if (!isNaN(num) && num % 1 === 0) return num
+    // Points are whole numbers ("8730"); a mark with a decimal point is metres, even a round one
+    // ("5.00" is 500 cm, not 5)
+    if (/^\d+$/.test(normalized)) return Number(normalized)
     const value = parseFloat(normalized)
     return isNaN(value) ? 0 : Math.round(value * 100)
   }

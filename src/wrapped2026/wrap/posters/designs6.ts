@@ -369,7 +369,7 @@ export function filmStill(ctx: CanvasRenderingContext2D, d: PosterData, photo: P
   ctx.fillRect(0, fy, W, fh)
   // Subtitles, the way films do them
   const line1 = `${d.sbCity ?? d.country}, ${dateLong(d.sbDate) || d.year}.`
-  const line2 = d.sbIsPb ? `${d.sbUnit}. Faster than ever.` : `${d.sbUnit}. The day it all clicked.`
+  const line2 = d.sbIsPb ? `${d.sbUnit}. ${d.field ? 'Better' : 'Faster'} than ever.` : `${d.sbUnit}. The day it all clicked.`
   ctx.textAlign = 'center'
   ctx.font = `italic 400 46px ${SERIF}`
   if ('letterSpacing' in ctx) ctx.letterSpacing = '0px'

@@ -1,5 +1,5 @@
 import { fitFont, NEON_CSS, setFont } from './draw'
-import { shortDate, type WrapStats } from './stats'
+import { sbText, shortDate, type WrapStats } from './stats'
 import { SEASON } from '../config/season'
 
 /*
@@ -145,7 +145,7 @@ export function renderTourPrint(stats: WrapStats, scale = 1) {
   ctx.fillRect(cx - 4 * 66, baseY - 2, 8 * 66, 6)
   // Knock out a plate for the time
   setFont(ctx, 900, 64, 0, 'condensed')
-  const sb = `SB ${stats.seasonBest}`
+  const sb = `SB ${sbText(stats).toUpperCase()}`
   const sbW = ctx.measureText(sb).width + 40
   ctx.globalCompositeOperation = 'destination-out'
   ctx.fillRect(cx - sbW / 2, 400, sbW, 70)
@@ -203,7 +203,7 @@ export function renderTourPrint(stats: WrapStats, scale = 1) {
   const small = [
     footnote ? `*${stats.countries.join(' + ') || 'HOME'} ONLY` : `${stats.countries.length} COUNTRIES`,
     `${stops.length} ${stops.length === 1 ? 'SHOW' : 'SHOWS'}`,
-    stats.bestDay ? `★ SB ${stats.seasonBest}` : null,
+    stats.bestDay ? `★ SB ${sbText(stats).toUpperCase()}` : null,
   ]
     .filter(Boolean)
     .join('  ·  ')

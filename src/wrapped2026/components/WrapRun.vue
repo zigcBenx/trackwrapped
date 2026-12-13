@@ -5,7 +5,7 @@ import { createExterior, EXTERIOR_SECONDS } from '../intro/scenes/exterior'
 import { clamp01, easeOutCubic, easeOutExpo, fadeWindow, lerp, progress } from '../intro/math'
 import { createSprintWrap, type SprintWrap } from '../wrap/sprintWrap'
 import { createStadiumAudio } from '../wrap/audio'
-import { reactionTier, WORLD_CLASS_REACTION, type WrapStats } from '../wrap/stats'
+import { ordinal, points, reactionTier, sbText, WORLD_CLASS_REACTION, type WrapStats } from '../wrap/stats'
 import { cardBlob, renderTourCard, shareCard, shareCards } from '../wrap/shareCards'
 import { ensurePosterFonts, loadPhoto, POSTERS, posterData, renderPoster, type Photo } from '../wrap/posters'
 import { chosenSong, songInfo } from '../wrap/song'
@@ -114,10 +114,69 @@ const printing = computed(() => cards.value.length < cardsTotal.value)
 /** The card in the middle of the deck */
 const activeCard = ref(0)
 const deck = ref<HTMLElement>()
+
+/*
+ * After the first two cards, a card that asks for an email: the rest of the deck opens once one's typed
+ * in. No confirmation step. Asked once per phone: it's remembered for every wrap after.
+ */
+const GATE_AT = 2
+const EMAIL_KEY = 'tw-email'
+const deckEmail = ref('')
+const unlocked = ref(false)
+try {
+  unlocked.value = !!localStorage.getItem(EMAIL_KEY)
+} catch {
+  // Private mode: they're asked each time
+}
+const gated = computed(() => !unlocked.value && cardsTotal.value > GATE_AT)
+/** The cards in the deck: while it's gated, the first two, then the email card */
+const shownCards = computed(() => (gated.value ? cards.value.slice(0, GATE_AT) : cards.value))
+const gateShown = computed(() => gated.value && cards.value.length >= GATE_AT)
+const onGate = computed(() => gateShown.value && activeCard.value === GATE_AT)
+const slots = computed(() => shownCards.value.length + (gateShown.value ? 1 : 0))
+const gateInput = ref<HTMLInputElement>()
 /** The broadcast profile the start-list sweep stops on */
 const profileOn = ref(false)
 const facts = funFacts(props.stats)
-const profileMs = 2200 + facts.length * 1800
+
+/*
+ * Combined events: behind the blocks, the stadium scoreboard of their best one, event by event with the
+ * points ticking up, all but the last. Then the last event, still to run: the race.
+ */
+const LEG_LABELS: Record<string, string> = {
+  '110mH': '110m hurdles',
+  '100mH': '100m hurdles',
+  '60mH': '60m hurdles',
+  'Long Jump': 'Long jump',
+  'High Jump': 'High jump',
+  'Shot Put': 'Shot put',
+  'Pole Vault': 'Pole vault',
+  'Discus Throw': 'Discus',
+  'Javelin Throw': 'Javelin',
+}
+const board = (() => {
+  const combined = props.stats.combined
+  if (!combined || !props.event.combined) return null
+  const legs = combined.best.legs
+  const final = combined.order[combined.order.length - 1] ?? props.event.combined.final
+  const done = legs.filter((leg) => leg.event !== final)
+  // Needs the whole first part of it: a scoreboard with holes in it isn't one
+  if (done.length < combined.order.length - 1 || !done.length) return null
+  const scored = done.every((leg) => leg.points !== null)
+  return {
+    where: [combined.best.city, combined.best.place ? `${points(combined.best.total)} pts · ${ordinal(combined.best.place)}` : `${points(combined.best.total)} pts`]
+      .filter(Boolean)
+      .join(' · '),
+    legs: done.map((leg) => ({ label: LEG_LABELS[leg.event] ?? leg.event, mark: leg.mark ?? '—', points: leg.points })),
+    final: LEG_LABELS[final] ?? final,
+    after: scored ? done.reduce((sum, leg) => sum + (leg.points ?? 0), 0) : null,
+    count: done.length,
+  }
+})()
+/** The scoreboard's running total, ticking up as each event lands */
+const tally = ref(0)
+const BOARD_ROW_MS = 380
+const profileMs = board ? 1400 + board.legs.length * BOARD_ROW_MS + 4600 : 2200 + facts.length * 1800
 const muted = ref(false)
 /** The Spotify soundtrack, when the player added one */
 const spotify = ref<InstanceType<typeof SpotifyDock>>()
@@ -282,7 +341,39 @@ function openProfile() {
   // The home crowd sees you on the big screen
   audio.roar(0.55, 3.2)
   vibrate([20, 50, 20])
+  if (board) {
+    tally.value = 0
+    tallyTarget = 0
+    board.legs.forEach((leg, i) =>
+      cue(700 + i * BOARD_ROW_MS, () => {
+        if (!profileOn.value) return
+        audio.blip(i)
+        if (leg.points !== null) countUp((tallyTarget += leg.points), 300)
+      }),
+    )
+    // The last event, still to run: the stadium knows what's coming
+    cue(900 + board.legs.length * BOARD_ROW_MS, () => profileOn.value && (audio.ping(), vibrate([20, 40, 20])))
+    return
+  }
   facts.forEach((_, i) => cue(700 + i * 650, () => profileOn.value && audio.blip(i * 2)))
+}
+
+/** The scoreboard total rolls up to its next value (from wherever it is: rows can land mid-roll) */
+let tallyTarget = 0
+let tallyRoll = 0
+function countUp(to: number, ms: number) {
+  const from = tally.value
+  const start = performance.now()
+  const roll = ++tallyRoll
+  const step = () => {
+    // A newer row took over the roll
+    if (roll !== tallyRoll) return
+    const k = Math.min(1, (performance.now() - start) / ms)
+    tally.value = Math.round(from + (to - from) * easeOutCubic(k))
+    if (k < 1 && profileOn.value) requestAnimationFrame(step)
+    else tally.value = to
+  }
+  requestAnimationFrame(step)
 }
 
 function closeProfile() {
@@ -435,7 +526,8 @@ function judgeDip(tapTime: number | null) {
   result.value = {
     won,
     title: nemesis ? (won ? 'Rematch won' : 'So close') : won ? 'You beat your SB' : 'Your SB holds',
-    detail: `${grade} · by ${Math.abs(margin).toFixed(2)}s`,
+    // Combined events: the last event's done, and the scoreboard's final total goes up
+    detail: props.stats.combined ? `${grade} · ${sbText(props.stats)}` : `${grade} · by ${Math.abs(margin).toFixed(2)}s`,
   }
   if (tapTime !== null) vibrate(won ? 60 : 30)
 
@@ -446,7 +538,7 @@ function judgeDip(tapTime: number | null) {
     photo.compose({
       name: props.stats.athleteName,
       discipline: event.key,
-      mark: props.stats.seasonBest,
+      mark: sbText(props.stats),
       verdict,
     })
 }
@@ -576,7 +668,34 @@ function onDeckScroll() {
   const first = el?.firstElementChild as HTMLElement | null
   if (!el || !first) return
   const step = first.offsetWidth + 14
-  activeCard.value = Math.max(0, Math.min(cards.value.length - 1, Math.round(el.scrollLeft / step)))
+  activeCard.value = Math.max(0, Math.min(slots.value - 1, Math.round(el.scrollLeft / step)))
+}
+
+/** The email opens the rest: straight away, while it's saved in the background */
+function unlockDeck() {
+  const email = deckEmail.value.trim()
+  if (!email) return
+  try {
+    localStorage.setItem(EMAIL_KEY, email)
+  } catch {
+    // Not remembered: asked again next time
+  }
+  void fetch('/api/waitlist', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind: 'deck', email, athleteId: props.stats.athleteId, discipline: props.stats.discipline }),
+  }).catch(() => {})
+  gateInput.value?.blur()
+  unlocked.value = true
+  audio.whoosh()
+  vibrate([12, 40, 12])
+  // The third card slides into the email card's place and turns over
+  void nextTick(() => {
+    const el = deck.value
+    const first = el?.firstElementChild as HTMLElement | null
+    if (el && first) el.scrollTo({ left: GATE_AT * (first.offsetWidth + 14), behavior: 'auto' })
+    activeCard.value = GATE_AT
+  })
 }
 
 /** Ready to turn face up: printed, and with the photo that's on the cards now */
@@ -585,14 +704,14 @@ const fresh = (card: { v: number }) => card.v === -1 || card.v === photoVersion.
 /** The card in the middle turns face up, once it's settled there */
 let revealTimer = 0
 function revealActive() {
-  if (shareStage.value !== 'deck') return
+  if (shareStage.value !== 'deck' || onGate.value) return
   const card = cards.value[activeCard.value]
   if (!card || revealed.value.has(card.kind) || !fresh(card)) return
   revealed.value = new Set(revealed.value).add(card.kind)
   audio.blip(activeCard.value % 8)
   vibrate(15)
 }
-watch([activeCard, shareStage, cards, photoVersion], () => {
+watch([activeCard, shareStage, cards, photoVersion, gated], () => {
   clearTimeout(revealTimer)
   revealTimer = window.setTimeout(revealActive, 260)
 })
@@ -617,6 +736,8 @@ function focusCard(i: number, shareIfActive = true) {
   const el = deck.value
   const first = el?.firstElementChild as HTMLElement | null
   if (!el || !first) return
+  // Past the email card: it comes first
+  if (gated.value && i > GATE_AT) i = GATE_AT
   // Still face down: a tap turns it over
   if (i === activeCard.value && cards.value[i] && !revealed.value.has(cards.value[i]!.kind)) {
     clearTimeout(revealTimer)
@@ -631,6 +752,7 @@ function focusCard(i: number, shareIfActive = true) {
 }
 
 async function shareAll() {
+  if (gated.value) return focusCard(GATE_AT, false)
   sharing.value = 'all'
   await shareCards(
     cards.value.map((card) => ({ blob: card.blob, name: `trackwrapped-${card.kind}` })),
@@ -762,7 +884,7 @@ async function showExterior() {
     exteriorPlayer = createIntroPlayer(exteriorCanvas.value, createExterior({
         event: label,
         sex: props.stats.sex,
-        athlete: { name: props.stats.athleteName, country: props.stats.country, mark: props.stats.seasonBest },
+        athlete: { name: props.stats.athleteName, country: props.stats.country, mark: sbText(props.stats) },
       }), (t) => {
       if (t >= EXTERIOR_SECONDS - 0.45) leaveExterior()
     })
@@ -1065,8 +1187,33 @@ onBeforeUnmount(() => {
 
     <!-- The camera rests on your lane: a broadcast lower third with the commentator's notes -->
     <div v-if="profileOn" class="profile">
-      <p class="profile-eyebrow"><span class="profile-lane">{{ kind === 'run' ? (distance ? 'Lane 1' : 'Lane 4') : 'Runway' }}</span> {{ stats.archetype.title }}</p>
-      <ul class="facts">
+      <p class="profile-eyebrow"><span class="profile-lane">{{ kind === 'run' ? (distance ? 'Lane 1' : 'Lane 4') : 'Runway' }}</span> {{ board ? `${label.toLowerCase()} · your best` : stats.archetype.title }}</p>
+      <div v-if="board" class="scoreboard">
+        <p class="scoreboard-where">{{ board.where }}</p>
+        <ol class="scoreboard-rows">
+          <li v-for="(leg, i) in board.legs" :key="leg.label" class="leg" :style="{ animationDelay: `${700 + i * BOARD_ROW_MS}ms` }">
+            <span class="leg-no">{{ i + 1 }}</span>
+            <span class="leg-event">{{ leg.label }}</span>
+            <span class="leg-mark">{{ leg.mark }}</span>
+            <span v-if="leg.points !== null" class="leg-points">{{ leg.points }}</span>
+          </li>
+          <li class="leg leg-final" :style="{ animationDelay: `${900 + board.legs.length * BOARD_ROW_MS}ms` }">
+            <span class="leg-no">{{ board.legs.length + 1 }}</span>
+            <span class="leg-event">{{ board.final }}</span>
+            <span class="leg-mark">To run</span>
+            <span class="leg-points">?</span>
+          </li>
+        </ol>
+        <p v-if="board.after !== null" class="scoreboard-total">
+          <span>After {{ board.count }}</span>
+          <strong>{{ points(tally) }}</strong>
+          <span>pts</span>
+        </p>
+        <p class="scoreboard-quip" :style="{ animationDelay: `${1300 + board.legs.length * BOARD_ROW_MS}ms` }">
+          The {{ board.final }} decides it.
+        </p>
+      </div>
+      <ul v-else class="facts">
         <li v-for="(fact, i) in facts" :key="fact.label" class="fact" :style="{ animationDelay: `${700 + i * 650}ms` }">
           <span class="fact-label">{{ fact.label }}</span>
           <span class="fact-value">{{ fact.value }}</span>
@@ -1156,7 +1303,7 @@ onBeforeUnmount(() => {
       <h1 ref="title" class="card-title" :style="{ fontSize: titleSize }">{{ label }}</h1>
       <p ref="subtitle" class="card-subtitle">Wrapped.</p>
       <p ref="tagline" class="card-tagline">
-        {{ stats.athleteName }} · SB {{ stats.seasonBest }}
+        {{ stats.athleteName }} · SB {{ sbText(stats) }}
         <span class="card-archetype">{{ stats.archetype.title }}</span>
       </p>
     </header>
@@ -1186,7 +1333,7 @@ onBeforeUnmount(() => {
       <div ref="deck" class="deck" @scroll.passive="onDeckScroll">
         <!-- Face down until it's swiped to (and printed), then it flips -->
         <button
-          v-for="(card, i) in cards"
+          v-for="(card, i) in shownCards"
           :key="card.kind"
           type="button"
           class="deck-card"
@@ -1203,6 +1350,31 @@ onBeforeUnmount(() => {
             </span>
           </span>
         </button>
+        <!-- The rest of the deck, for an email -->
+        <div v-if="gateShown" class="deck-card gate" :class="{ active: onGate }" :style="{ '--i': GATE_AT }" @click="focusCard(GATE_AT, false)">
+          <form class="gate-face" @submit.prevent="unlockDeck">
+            <span class="gate-stack" aria-hidden="true">
+              <span /><span /><span><CardBack /></span>
+            </span>
+            <p class="gate-count">{{ cardsTotal - GATE_AT }} more cards</p>
+            <h3>The rest of your deck is right here.</h3>
+            <label for="deck-email">Your email opens it</label>
+            <input
+              id="deck-email"
+              ref="gateInput"
+              v-model="deckEmail"
+              type="email"
+              required
+              autocomplete="email"
+              inputmode="email"
+              placeholder="you@email.com"
+              :tabindex="onGate ? 0 : -1"
+              @pointerdown.stop
+            />
+            <button type="submit" :tabindex="onGate ? 0 : -1">Show me the rest</button>
+            <p class="gate-small">Only for TrackWrapped news, like next year’s wrap. No spam.</p>
+          </form>
+        </div>
         <!-- Still printing the first: its back holds the place (the pack's card lands here) -->
         <div v-if="!cards.length" class="deck-card active ghost" aria-hidden="true">
           <span class="flip"><span class="face back"><CardBack /></span></span>
@@ -1211,7 +1383,7 @@ onBeforeUnmount(() => {
       <p class="counter" :class="{ hidden: !cards.length }" aria-hidden="true">
         <strong>{{ activeCard + 1 }}</strong> / {{ cardsTotal }}
       </p>
-      <div class="share-actions" :class="{ hidden: !cards.length }">
+      <div class="share-actions" :class="{ hidden: !cards.length || onGate }">
         <button type="button" class="share-primary" :disabled="sharing !== null" @click="cards[activeCard] && share(cards[activeCard]!)">
           {{ sharing === cards[activeCard]?.kind ? 'Opening…' : 'Share to story' }}
         </button>
@@ -2092,6 +2264,132 @@ p {
   margin-left: -100px;
 }
 
+/* ---- Combined events: the stadium scoreboard of their best one, the last event still to run */
+
+.scoreboard {
+  margin-top: 8px;
+  padding: 12px 12px 10px;
+  background: rgba(4, 10, 4, 0.82);
+  border: 1px solid rgba(125, 255, 30, 0.28);
+  border-radius: 10px;
+  box-shadow: 0 0 40px rgba(125, 255, 30, 0.08) inset;
+  animation: slide-in 0.45s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+
+.scoreboard-where {
+  margin: 0 0 8px;
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.scoreboard-rows {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.leg {
+  display: grid;
+  grid-template-columns: 1.6em 1fr auto 3.2em;
+  align-items: baseline;
+  gap: 8px;
+  padding: 3px 2px;
+  font-family: 'Space Mono', ui-monospace, monospace;
+  font-size: clamp(0.8rem, 3.6vw, 0.92rem);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  animation: board-row 0.28s steps(4, end) both;
+}
+
+.leg-no {
+  color: rgba(255, 255, 255, 0.4);
+  font-size: 0.82em;
+}
+
+.leg-event {
+  font-family: inherit;
+  color: rgba(255, 255, 255, 0.86);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.leg-mark {
+  font-weight: 700;
+  color: #fff;
+}
+
+.leg-points {
+  text-align: right;
+  font-weight: 700;
+  color: var(--color-neon);
+}
+
+.leg-final {
+  margin-top: 4px;
+  border: 1px solid var(--color-neon);
+  border-radius: 6px;
+  padding: 5px 6px;
+  animation:
+    board-row 0.28s steps(4, end) both,
+    final-pulse 1.1s ease-in-out 0.4s infinite alternate;
+}
+
+.leg-final .leg-event,
+.leg-final .leg-mark {
+  color: var(--color-neon);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.scoreboard-total {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 10px 2px 0;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.scoreboard-total strong {
+  font-family: 'Space Mono', ui-monospace, monospace;
+  font-size: clamp(1.7rem, 8vw, 2.2rem);
+  letter-spacing: 0.02em;
+  color: var(--color-neon);
+  text-shadow: 0 0 18px rgba(125, 255, 30, 0.45);
+}
+
+.scoreboard-quip {
+  margin: 6px 2px 0;
+  font-size: 1rem;
+  font-weight: 800;
+  font-stretch: 112%;
+  animation: slide-in 0.45s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+
+@keyframes board-row {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+    filter: brightness(2.4);
+  }
+}
+
+@keyframes final-pulse {
+  to {
+    box-shadow: 0 0 18px rgba(125, 255, 30, 0.45);
+    background: rgba(125, 255, 30, 0.08);
+  }
+}
+
 @keyframes slide-in {
   from {
     opacity: 0;
@@ -2231,6 +2529,135 @@ p {
   animation:
     shine-flip 1.1s 0.45s ease-in-out both,
     shine-again 5s ease-in-out 3s infinite;
+}
+
+/* The email card: the rest of the deck, stacked face down behind a short form */
+.deck-card.gate {
+  cursor: default;
+}
+
+.gate-face {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  padding: 22px 18px;
+  overflow: hidden auto;
+  text-align: left;
+  border-radius: 14px;
+  border: 1px solid rgba(125, 255, 30, 0.35);
+  background:
+    radial-gradient(120% 60% at 50% 0%, rgba(125, 255, 30, 0.16), transparent 70%),
+    #050805;
+  transition:
+    border-color 0.35s,
+    box-shadow 0.35s;
+}
+
+.deck-card.gate.active .gate-face {
+  border-color: var(--color-neon);
+  box-shadow:
+    0 0 0 1px rgba(125, 255, 30, 0.4),
+    0 0 40px rgba(125, 255, 30, 0.25),
+    0 24px 60px rgba(0, 0, 0, 0.7);
+}
+
+/* Three backs fanned at the top: the cards still to come */
+.gate-stack {
+  position: relative;
+  align-self: center;
+  width: 30%;
+  aspect-ratio: 9 / 16;
+  margin-bottom: 8px;
+}
+
+.gate-stack > span {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 6px;
+  border: 1px solid rgba(125, 255, 30, 0.3);
+  background: #0b120b;
+}
+
+.gate-stack > span:nth-child(1) {
+  transform: rotate(-11deg) translateX(-22%);
+  opacity: 0.55;
+}
+
+.gate-stack > span:nth-child(2) {
+  transform: rotate(9deg) translateX(20%);
+  opacity: 0.75;
+}
+
+.deck-card.gate.active .gate-stack > span:nth-child(3) {
+  animation: gate-bob 2.6s ease-in-out infinite;
+}
+
+@keyframes gate-bob {
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+.gate-count {
+  margin: 0;
+  font-family: 'Space Mono', ui-monospace, monospace;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--color-neon);
+}
+
+.gate-face h3 {
+  margin: 0 0 6px;
+  font-size: clamp(18px, 5.4vw, 24px);
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+}
+
+.gate-face label {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.gate-face input {
+  width: 100%;
+  padding: 12px 14px;
+  font: inherit;
+  font-size: 16px;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 10px;
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.gate-face input:focus {
+  border-color: var(--color-neon);
+}
+
+.gate-face button {
+  padding: 12px 14px;
+  font: inherit;
+  font-weight: 800;
+  color: #000;
+  background: var(--color-neon);
+  border: 0;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.gate-small {
+  margin: 2px 0 0;
+  font-size: 11px;
+  line-height: 1.35;
+  color: rgba(255, 255, 255, 0.45);
 }
 
 /* Under the pack: laid out (so the pack knows where to land) but not seen yet */

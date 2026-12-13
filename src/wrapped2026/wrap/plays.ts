@@ -52,6 +52,8 @@ export interface HomeStats {
   athletes?: number
   countries?: number
   mostWatched?: Array<{ id: number; name: string; country: string | null; discipline: string | null; views: number }>
+  /** Each athlete's wrap's best reaction to the gun, fastest first */
+  reactions?: Array<{ id: number; name: string; country: string | null; discipline: string | null; best: number }>
   nations?: Array<{ country: string; average: number; best: number; starts: number }>
 }
 

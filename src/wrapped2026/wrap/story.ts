@@ -1,4 +1,4 @@
-import { ordinal, shortDate, type SeasonResult, type WrapStats } from './stats'
+import { inPoints, ordinal, points, shortDate, type CombinedSeason, type SeasonResult, type WrapStats } from './stats'
 import { SEASON } from '../config/season'
 import { fieldRulesFor, metresOf, type EventKind } from './events'
 import { hasGuess } from './guess'
@@ -26,6 +26,7 @@ export type ChapterKind =
   | 'seconds'
   | 'nemesis'
   | 'field'
+  | 'legs'
 
 /** high: a peak, flashes and glows. low: the stadium drains to grey, red accents. quiet: lights down */
 export type Mood = 'high' | 'low' | 'quiet' | 'calm'
@@ -88,11 +89,39 @@ interface Terms {
   better: string
   /** Where it goes wrong: "on the runway", "in the circle" */
   where: string
+  /** A combined event: scored in points (higher wins), its last leg raced */
+  points?: boolean
+  /** Combined events: "ten" (events) */
+  legs?: string
 }
 
 const metresGap = (value: number) => (value < 1 ? `${Math.max(1, Math.round(value * 100))} cm` : `${value.toFixed(2)} m`)
 
+const LEG_COUNT: Record<string, number> = { decathlon: 10, heptathlon: 7, pentathlon: 5, octathlon: 8 }
+
 function termsFor(kind: EventKind, discipline?: string): Terms {
+  if (discipline && inPoints({ discipline })) {
+    const name = discipline.toLowerCase()
+    const legs = LEG_COUNT[name.split(/\s/)[0]!] ?? 10
+    return {
+      kind,
+      points: true,
+      legs: count(legs),
+      behind: (mark, reference) => reference - mark,
+      gap: (value) => `${Math.round(value)} pts`,
+      show: (mark) => (mark && seconds(mark) !== null ? `${points(mark)} pts` : (mark ?? '')),
+      race: name,
+      races: `${name}s`,
+      fastest: 'best',
+      people: name.replace(/on$/, 'etes'),
+      first: name,
+      finale: "The last event decides it. *Don't miss the dip.*",
+      ghostWhere: 'in lane 3',
+      aheadWord: 'ahead',
+      better: 'higher',
+      where: 'somewhere in the ' + count(legs) + ' events',
+    }
+  }
   if (kind === 'run') {
     return {
       kind,
@@ -166,11 +195,15 @@ function opener(stats: WrapStats, race: SeasonResult): Chapter {
   const first = seconds(race.mark)
   const sb = bestIn(stats, race.discipline)
   const gain = first && sb && race.legal ? terms.behind(first, sb) : 0
-  const start = race.indoor ? 'Where it all started. Indoors, winter still in your legs.' : `Where it all started. The first ${terms.first} of *${SEASON}*.`
+  const start = terms.points
+    ? `Where it all started. The first ${terms.race} of *${SEASON}*: ${terms.legs} events, one score.`
+    : race.indoor
+      ? 'Where it all started. Indoors, winter still in your legs.'
+      : `Where it all started. The first ${terms.first} of *${SEASON}*.`
   const then =
     race.place === 1
       ? 'And you *won* it. Statement made.'
-      : gain >= 0.01
+      : gain >= (terms.points ? 20 : 0.01)
         ? `Somewhere in there was *${terms.gap(gain)}* more. You'd find it.`
         : 'Not a bad way to open.'
   return {
@@ -204,7 +237,7 @@ function firstWin(stats: WrapStats, win: SeasonResult, sameDayBest: SeasonResult
       eyebrow: when(win.date, win.city),
       hero: terms.show(sameDayBest.mark),
       tag: `${sameDayBest.indoor ? 'INDOOR' : 'SEASON'} BEST · ${heat ? 'WON YOUR HEAT' : 'FIRST WIN'}`,
-      story: `${heat ? 'Won your heat' : `Won the ${terms.race}`} in *${terms.show(win.mark)}*. ${tiny && wins === 1 ? `${tiny}*Still counts.* ` : ''}Then *${terms.show(sameDayBest.mark)}* ${later}: your ${terms.fastest} ${sameDayBest.discipline} all ${sameDayBest.indoor ? 'winter' : 'year'}.`,
+      story: `${heat ? 'Won your heat' : `Won the ${terms.race}`} ${terms.points ? 'with' : 'in'} *${terms.show(win.mark)}*. ${tiny && wins === 1 ? `${tiny}*Still counts.* ` : ''}Then *${terms.show(sameDayBest.mark)}* ${later}: your ${terms.fastest} ${sameDayBest.discipline} all ${sameDayBest.indoor ? 'winter' : 'year'}.`,
     }
   }
   return {
@@ -240,6 +273,16 @@ function championship(race: SeasonResult, madeFinal: boolean): Chapter {
       hero: medal.toUpperCase(),
       tag: `${upper(race.discipline)} · ${terms.show(race.mark)}`.trim(),
       story: `*${medal}* at the ${name}. A podium, a medal, your name on the results sheet *forever*.`,
+    }
+  }
+  if (terms.points) {
+    return {
+      kind: 'champs',
+      mood: race.place && race.place <= 8 ? 'high' : 'calm',
+      eyebrow: when(race.date, race.city),
+      hero: race.place ? ordinal(race.place).toUpperCase() : terms.show(race.mark),
+      tag: `CHAMPIONSHIPS · ${terms.show(race.mark)}`.toUpperCase(),
+      story: `The ${name}. ${sentence(terms.legs ?? 'ten')} events against the best${race.place ? `, and *${ordinal(race.place)} overall*` : ''}. ${race.place && race.place <= 5 ? 'So close to the podium you could smell it.' : 'Two days, every event, nothing left in the tank.'}`,
     }
   }
   const final = race.isFinal
@@ -288,10 +331,11 @@ function heartbreak(stats: WrapStats, call: NonNullable<WrapStats['closestCall']
     kind: 'heartbreak',
     mood: 'low',
     eyebrow: when(call.date, call.city),
-    hero: call.margin === 0 ? 'SAME MARK' : terms.gap(call.margin),
+    hero: call.margin === 0 ? (terms.points ? 'SAME SCORE' : 'SAME MARK') : terms.gap(call.margin),
     tag: `${ordinal(call.place).toUpperCase()} · BEHIND ${upper(call.ahead)}`,
-    story:
-      terms.kind === 'run'
+    story: terms.points
+      ? `The one that got away.${stake} *${terms.gap(call.margin)}* over ${terms.legs} events. ${pointsInSpace(call.margin, stats.combined)}`
+      : terms.kind === 'run'
         ? `The one that got away.${stake} At your speed, ${call.margin.toFixed(2)}s is ${marginInSpace(call.margin, speedOf(stats, call.discipline))}`
         : call.margin === 0
           ? `The one that got away.${stake} The *exact same mark*, and they still went ahead on the countback. Cruel.`
@@ -306,13 +350,15 @@ function bestDay(stats: WrapStats, day: NonNullable<WrapStats['bestDay']>): Chap
       ? 'Wind at your back, legs on fire.'
       : wind !== null && wind < 0
         ? 'Into a headwind, no less.'
-        : terms.kind === 'throw'
+        : terms.points
+          ? `${sentence(terms.legs ?? 'ten')} events, two days, and everything clicked.`
+          : terms.kind === 'throw'
           ? 'Everything clicked. Arm, hips, release.'
           : 'Everything clicked.'
   const coda = stats.pastSelf
     ? `See the silver ghost ${terms.ghostWhere}? That's *${stats.pastSelf.year} you*. Still *${terms.gap(stats.pastSelf.gap)}* ${terms.aheadWord}.`
     : stats.personalBests > 0
-      ? `A personal best. *Nobody* has ever seen you ${terms.kind === 'run' ? 'run faster' : `${terms.first} ${terms.better}`}.`
+      ? `A personal best. *Nobody* has ever seen you ${terms.points ? 'score higher' : terms.kind === 'run' ? 'run faster' : `${terms.first} ${terms.better}`}.`
       : `Your ${terms.fastest} *${day.discipline}* of ${SEASON}.`
   return {
     kind: 'bestday',
@@ -330,13 +376,15 @@ function lowPoint(stats: WrapStats, race: SeasonResult, isLast: boolean): Chapte
   const off = time && sb ? terms.behind(time, sb) : null
   const lastPlace = race.place && race.field && race.place === race.field
   const why = !time
-    ? terms.kind === 'run'
+    ? terms.points
+      ? `*${race.mark ?? 'DNF'}*. ${sentence(terms.legs ?? 'ten')} events is a long way, and this one didn't make it to the end.`
+      : terms.kind === 'run'
       ? `*${race.mark ?? 'DNF'}*. No time, no place, nothing to show for it.`
       : `*${race.mark ?? 'NM'}*. No mark. Every attempt a red flag.`
     : [
-        off && off >= (terms.kind === 'run' ? 0.05 : 0.1) ? `*${terms.gap(off)}* off your best` : null,
+        off && off >= (terms.points ? 100 : terms.kind === 'run' ? 0.05 : 0.1) ? `*${terms.gap(off)}* off your best` : null,
         race.wind !== null && race.wind < -0.5 ? 'into a headwind' : null,
-        lastPlace ? (terms.kind === 'run' ? '*last* across the line' : '*last* in the field') : null,
+        lastPlace ? (terms.points ? '*last* in the standings' : terms.kind === 'run' ? '*last* across the line' : '*last* in the field') : null,
       ]
         .filter(Boolean)
         .join(', ')
@@ -363,10 +411,10 @@ function curveChapter(stats: WrapStats, curve: SeasonCurve): Chapter {
   const worseBy = (a: number, b: number) => terms.behind(a, b)
   const shape =
     curve.best === points.length - 1
-      ? `${terms.kind === 'run' ? 'Faster and faster' : terms.better === 'higher' ? 'Higher and higher' : 'Further and further'}. *Peaking right on time.*`
-      : worseBy(last.value, bestPoint.value) > (terms.kind === 'run' ? 0.08 : 0.3)
+      ? `${terms.points ? 'Higher and higher' : terms.kind === 'run' ? 'Faster and faster' : terms.better === 'higher' ? 'Higher and higher' : 'Further and further'}. *Peaking right on time.*`
+      : worseBy(last.value, bestPoint.value) > (terms.points ? 150 : terms.kind === 'run' ? 0.08 : 0.3)
         ? `Up to *${bestPoint.mark}* in ${month(bestPoint.date)}, then the tank ran dry.`
-        : worseBy(first.value, bestPoint.value) >= (terms.kind === 'run' ? 0.1 : 0.4)
+        : worseBy(first.value, bestPoint.value) >= (terms.points ? 200 : terms.kind === 'run' ? 0.1 : 0.4)
           ? `From *${first.mark}* to *${bestPoint.mark}*. Ups, downs, and up again.`
           : `Ups, downs, and *${bestPoint.mark}* at the top.`
   // The total is the guess before the card pack: the race keeps it to itself
@@ -388,7 +436,7 @@ function curveChapter(stats: WrapStats, curve: SeasonCurve): Chapter {
   return {
     kind: 'curve',
     mood: 'calm',
-    eyebrow: `YOUR ${upper(curve.discipline)} SEASON · ${points.length} RACES`,
+    eyebrow: `YOUR ${upper(curve.discipline)} SEASON · ${points.length} ${upper(terms.races)}`,
     hero: '',
     tag: total ? `${total.toFixed(1)} SECONDS OF RACING, ALL YEAR` : 'THE SEASON IN ONE LINE',
     story: `${shape}${total ? ` Every race back to back: *${total.toFixed(1)} seconds*. A whole year of training for that.` : ''}`,
@@ -419,6 +467,50 @@ function secondsChapter(stats: WrapStats): Chapter {
     hero: `${total.toFixed(1)}s`,
     tag: 'EVERY RACE, ADDED UP',
     story: `Every race of ${SEASON}, back to back: *${total.toFixed(1)} seconds*. ${human} of racing for a whole year of training.`,
+  }
+}
+
+/** Points as something a decathlete can feel: centimetres in their long jump, seconds in their last run */
+function pointsInSpace(margin: number, combined: CombinedSeason | null | undefined) {
+  const jump = combined?.rates.jump
+  const final = combined?.rates.final
+  const cm = jump?.points ? Math.max(1, Math.round(margin / jump.points)) : null
+  const secs = final?.points ? margin / final.points : null
+  const run = secs !== null && final ? `${secs < 1 ? 'under a second' : `*${secs < 10 ? secs.toFixed(1) : Math.round(secs)} seconds*`} in your ${final.event}` : null
+  const leap = cm !== null ? `*${cm} cm* in your long jump` : null
+  if (leap && run) return `That's ${leap}. Or ${run}.`
+  if (leap || run) return `That's ${leap ?? run}.`
+  return 'One better attempt, anywhere in there.'
+}
+
+/** The ten events in one gate: the one that carries you, and the one that costs you */
+function legsChapter(combined: CombinedSeason): Chapter | null {
+  const scored = combined.legBests.filter((leg) => leg.points !== null)
+  if (scored.length < 3) return null
+  const best = [...scored].sort((a, b) => b.points! - a.points!)[0]!
+  const weak = [...scored].sort((a, b) => a.points! - b.points!)[0]!
+  const final = combined.order[combined.order.length - 1]
+  const best1000 = best.points! >= 1000 ? ' Four figures from *one event*.' : ''
+  return {
+    kind: 'legs',
+    mood: 'high',
+    eyebrow: `YOUR ${upper(terms.legs ?? 'ten')} EVENTS · THE BEST OF EACH`,
+    hero: upper(best.event),
+    tag: `${best.mark} · ${best.points} PTS · YOUR BEST EVENT`,
+    story: `Your best of the ${terms.legs}: *${best.event}, ${best.mark}*. ${points(best.points)} points.${best1000} The one that hurts: *${weak.event}*, ${weak.points}. ${weak.event === final ? "And it's the one still to run." : 'Everyone has one.'}`,
+  }
+}
+
+/** The whole season in a combined event: every leg added up */
+function combinedSeasonChapter(stats: WrapStats, combined: CombinedSeason): Chapter {
+  const n = stats.races
+  return {
+    kind: 'seconds',
+    mood: 'calm',
+    eyebrow: 'THE WHOLE SEASON',
+    hero: `${combined.events} EVENTS`,
+    tag: `${n} ${upper(n === 1 ? terms.race : terms.races)} · ${points(combined.totalPoints)} PTS`,
+    story: `${sentence(count(n))} ${n === 1 ? terms.race : terms.races}: *${combined.events} events* in *${combined.days} days*. Every point added up: *${points(combined.totalPoints)}*. Sprinters do one thing. You do *all of it*.`,
   }
 }
 
@@ -465,7 +557,7 @@ export function seasonCurve(stats: WrapStats): SeasonCurve | null {
     if (terms.behind(p.value, points[best]!.value) < 0) best = i
     if (terms.behind(p.value, points[worst]!.value) >= 0) worst = i
   })
-  return { discipline: stats.discipline, points, best, worst, higherIsBetter: terms.kind !== 'run' }
+  return { discipline: stats.discipline, points, best, worst, higherIsBetter: terms.kind !== 'run' || Boolean(terms.points) }
 }
 
 /** The worst race of the year: a DNF/DQ, or the slowest run in the main event (last place counts extra) */
@@ -476,10 +568,10 @@ function pickLow(stats: WrapStats, results: SeasonResult[]) {
   // A win is never the low point, however slow
   const timed = results.filter((r) => r.discipline === stats.discipline && seconds(r.mark) && r.legal && r.place !== 1)
   if (!sb || timed.length < 3) return null
-  const lastBonus = terms.kind === 'run' ? 0.1 : 0.3
+  const lastBonus = terms.points ? 60 : terms.kind === 'run' ? 0.1 : 0.3
   const score = (r: SeasonResult) => terms.behind(seconds(r.mark)!, sb) + (r.place && r.field && r.place === r.field ? lastBonus : 0)
   const worst = [...timed].sort((a, b) => score(b) - score(a))[0]!
-  return score(worst) >= (terms.kind === 'run' ? 0.08 : 0.25) ? worst : null
+  return score(worst) >= (terms.points ? 100 : terms.kind === 'run' ? 0.08 : 0.25) ? worst : null
 }
 
 /** Chapters that fit on the straight: gates need ~10.5m of track each */
@@ -534,6 +626,9 @@ export function buildStory(stats: WrapStats, maxChapters = 8, kind: EventKind = 
   }
 
   if (first && !used.has(dayOf(first.date))) add(first.date, 5, opener(stats, first))
+  // Combined events: the best of each event, told on the day of the best one
+  const legs = stats.combined ? legsChapter(stats.combined) : null
+  if (legs) pool.push({ date: `${stats.combined!.best.date.slice(0, 10)}T23:59:59Z`, priority: 9, chapter: legs })
 
   // Keep the strongest moments, then tell them in calendar order
   const room = maxChapters - 2
@@ -543,6 +638,7 @@ export function buildStory(stats: WrapStats, maxChapters = 8, kind: EventKind = 
   const curve = seasonCurve(stats)
   const chapters = picked.map((p) => p.chapter)
   if (curve) chapters.push(curveChapter(stats, curve))
+  else if (stats.combined && stats.combined.events > 0) chapters.push(combinedSeasonChapter(stats, stats.combined))
   else if (!hasGuess(stats) && (kind === 'run' ? stats.secondsRaced : stats.totalDistance)) chapters.push(secondsChapter(stats))
   chapters.push(stats.nemesis ? nemesisChapter(stats.nemesis) : field(stats))
   return chapters.map((chapter) => ({ ...chapter, story: sentence(chapter.story.replace(/\s+/g, ' ').trim()) }))

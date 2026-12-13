@@ -2,6 +2,7 @@
 // Head-to-head records need every heat the athlete ran, so this runs server-side and is cached.
 
 import { getAthlete, getAthleteResults, getCompetitionResults } from './worldAthletics.js'
+import { isCombined, legOrder, legsOf, pointsRate } from './combined.js'
 
 const HOUR = 60 * 60 * 1000
 const cache = new Map()
@@ -45,18 +46,27 @@ const round2 = (n) => Math.round(n * 100) / 100
 /** Disciplines the wrap's game plays today (keep in sync with src/wrapped2026/wrap/support.ts) */
 const PLAYABLE = [
   '60 Metres',
+  '50 Metres',
+  '55 Metres',
   '100 Metres',
   '200 Metres',
+  '150 Metres',
   '400 Metres',
+  '300 Metres',
+  '500 Metres',
   '60 Metres Hurdles',
+  '55 Metres Hurdles',
   '100 Metres Hurdles',
   '110 Metres Hurdles',
   '400 Metres Hurdles',
+  '300 Metres Hurdles',
   '600 Metres',
   '800 Metres',
   '1000 Metres',
   '1500 Metres',
   'One Mile',
+  'Two Miles',
+  '2 Miles',
   '2000 Metres',
   '3000 Metres',
   '5000 Metres',
@@ -71,14 +81,19 @@ const PLAYABLE = [
   'Discus Throw',
   'Shot Put',
   'Hammer Throw',
+  'Decathlon',
+  'Heptathlon',
+  'Pentathlon',
+  'Octathlon',
 ]
 
 /**
  * Runs are timed (lower wins); jumps and throws are measured (higher wins). Every comparison in
  * this file goes through `behind`: how much worse a mark is than another, positive when worse.
  */
-function scoring(technical) {
+function scoring(technical, points = false) {
   return {
+    points,
     behind: (mark, reference) => (technical ? reference - mark : mark - reference),
     better: (a, b) => (technical ? b - a : a - b),
   }
@@ -173,7 +188,7 @@ function startList({ all, nemesis, rival }, call) {
     if (opponent && !picks.some((p) => p.id === opponent.id)) picks.push({ id: opponent.id, name: opponent.name, country: opponent.country, tag })
   }
   add(nemesis, nemesis && `Beat you ${nemesis.beatYou}×`)
-  if (call) add(all.find((o) => o.name === call.ahead), `Beat you by ${call.margin.toFixed(2)}`)
+  if (call) add(all.find((o) => o.name === call.ahead), `Beat you by ${score.points ? `${Math.round(call.margin)} pts` : call.margin.toFixed(2)}`)
   add(rival, rival && `Raced ${rival.races}×`)
   const rest = [...all].sort((a, b) => b.races - a.races || b.youBeat - a.youBeat)
   for (const opponent of rest) {
@@ -225,7 +240,7 @@ function closestCall(races) {
 }
 
 function pickArchetype({ races, personalBests, countries, indoor, outdoor, main, sbMonth, technical }) {
-  const word = technical ? 'competition' : 'race'
+  const word = score.points ? main.label.toLowerCase() : technical ? 'competition' : 'race'
   if (personalBests >= 2)
     return { title: 'The Breakthrough', line: `${plural(personalBests, 'personal best')}. Whatever you changed, keep doing it.` }
   if (countries.length >= 4)
@@ -237,17 +252,71 @@ function pickArchetype({ races, personalBests, countries, indoor, outdoor, main,
     return { title: 'The Grinder', line: `${races} ${word}s. If there was a ${technical ? 'runway' : 'start line'}, you were on it.` }
   if (indoor >= 3 && outdoor >= 3)
     return { title: 'The Year-Rounder', line: `${indoor} ${word}s indoors, ${outdoor} outdoors. Off-season? Never heard of it.` }
-  if (main.races >= 4 && main.spreadPercent <= (technical ? 3 : 1.2))
+  if (main.races >= 4 && main.spreadPercent <= (score.points ? 2 : technical ? 3 : 1.2))
     return {
       title: 'The Metronome',
-      line: `Every ${main.label} within ${main.spread.toFixed(2)}${technical ? ' m' : 's'}. Boringly consistent. That’s a compliment.`,
+      line: `Every ${main.label} within ${score.points ? `${Math.round(main.spread)} points` : `${(main.spread / (technical ? 100 : 1000)).toFixed(2)}${technical ? ' m' : 's'}`}. Boringly consistent. That’s a compliment.`,
     }
   if (sbMonth >= 6) return { title: 'The Late Bloomer', line: `Saved your best for ${MONTHS[sbMonth]}. Peaked exactly when it mattered.` }
   return { title: 'The Competitor', line: `${plural(races, word)}. Showed up, every single time.` }
 }
 
+const rateIn = (event, mark, sex) => {
+  const rate = pointsRate(event, mark, sex)
+  return rate ? { event, ...rate } : null
+}
+
+/**
+ * A combined-event season: the best one rebuilt leg by leg (the scoreboard behind the blocks), the best
+ * mark in each leg across all of them, and what a point is worth in their long jump and their last run
+ */
+function combinedSeason(main, results, allResults, sex) {
+  const own = results.filter((r) => r.discipline === main.name)
+  const best = main.best ?? own[0]
+  if (!best) return null
+  const order = legOrder(main.label, sex)
+  const legs = legsOf(best, allResults, sex)
+  const everyLeg = own.flatMap((r) => legsOf(r, allResults, sex))
+  const legBests = order
+    .map((event) => {
+      const marks = everyLeg.filter((leg) => leg.event === event && leg.points !== null)
+      return marks.sort((a, b) => b.points - a.points)[0] ?? null
+    })
+    .filter(Boolean)
+  const finalLeg = order[order.length - 1] ?? null
+  const finalMark = legBests.find((leg) => leg.event === finalLeg)?.mark ?? null
+  const jumpMark = legBests.find((leg) => leg.event === 'Long Jump')?.mark ?? null
+  return {
+    event: main.label,
+    order,
+    best: {
+      total: best.mark,
+      competition: best.competition ?? null,
+      city: best.location?.city ?? null,
+      date: best.date,
+      place: best.place ?? null,
+      legs,
+    },
+    legBests,
+    /** Every leg contested this season, in every combined event (finished ones) */
+    events: results.reduce((sum, r) => sum + (legsOf(r, allResults, sex).length || legOrder(r.discipline, sex).length), 0),
+    totalPoints: results.reduce((sum, r) => sum + (Number(String(r.mark ?? '').replace(/[^0-9]/g, '')) || 0), 0),
+    /** Days spent competing in them: two per decathlon */
+    days: new Set(
+      results.flatMap((r) => [
+        r.date.slice(0, 10),
+        ...allResults.filter((x) => x.competitionId === r.competitionId && /^CE/i.test(x.race ?? '')).map((x) => x.date.slice(0, 10)),
+      ]),
+    ).size,
+    rates: {
+      jump: jumpMark ? pointsRate('Long Jump', jumpMark, sex) : null,
+      final: finalLeg && finalMark ? rateIn(finalLeg, finalMark, sex) : null,
+    },
+  }
+}
+
 export async function getWrap(athleteId, year) {
-  const key = `wrap:v8:${athleteId}:${year}`
+  const key = `wrap:v9:${athleteId}:${year}`
   const hit = cache.get(key)
   if (hit && hit.expires > Date.now()) return hit.value
 
@@ -260,13 +329,18 @@ export async function getWrap(athleteId, year) {
 
   // Main discipline: one the game plays when they did one, then where they competed most, outdoors winning ties.
   // The season is told from that side: runs for a runner, jumps and throws for a field athlete.
-  const count = (name) => allResults.filter((r) => r.discipline === name).length
+  // A decathlon is ten events in one: it outweighs the legs listed on their own (they're its legs)
+  // (legs inside a combined event, rounds "CE1"…, don't count as competing in that event on its own)
+  const weight = (name) => (isCombined(name) ? 4 : 1)
+  const count = (name) => allResults.filter((r) => r.discipline === name && (isCombined(name) || !/^CE/i.test(r.race ?? ''))).length * weight(name)
   const preferred = [...new Set(allResults.map((r) => r.discipline))].sort(
     (a, b) => Number(playable(b)) - Number(playable(a)) || count(b) - count(a),
   )[0]
-  const technical = Boolean(allResults.find((r) => r.discipline === preferred)?.isTechnical)
-  score = scoring(technical)
-  const results = allResults.filter((r) => Boolean(r.isTechnical) === technical)
+  // Combined events are told in points, from their own results (higher wins, like a field event)
+  const combined = isCombined(preferred)
+  const technical = combined || Boolean(allResults.find((r) => r.discipline === preferred)?.isTechnical)
+  score = scoring(technical, combined)
+  const results = allResults.filter((r) => (combined ? isCombined(r.discipline) : Boolean(r.isTechnical) === technical && !isCombined(r.discipline)))
   if (!results.length) return null
 
   const byDiscipline = new Map()
@@ -287,7 +361,7 @@ export async function getWrap(athleteId, year) {
       best,
       spread: values.length ? Math.max(...values) - Math.min(...values) : 0,
       spreadPercent: values.length ? ((Math.max(...values) - Math.min(...values)) / Math.min(...values)) * 100 : 0,
-      score: group.length + (outdoorShare > 0.5 ? 0.5 : 0) + (playable(name) ? 1000 : 0),
+      score: count(name) + (outdoorShare > 0.5 ? 0.5 : 0) + (playable(name) ? 1000 : 0),
     }
   })
   disciplines.sort((a, b) => b.score - a.score)
@@ -318,7 +392,8 @@ export async function getWrap(athleteId, year) {
     country: athlete.country,
     season: year,
     discipline: main.label,
-    kind: technical ? (/jump|vault/i.test(main.name) ? 'jump' : 'throw') : 'run',
+    // A combined event plays its last leg, a run
+    kind: combined ? 'run' : technical ? (/jump|vault/i.test(main.name) ? 'jump' : 'throw') : 'run',
     sex: athlete.sex ?? null,
     seasonBest: main.best?.mark ?? '—',
     seasonBestAt: main.best ? { competition: main.best.competition, date: main.best.date, wind: main.best.wind } : null,
@@ -345,9 +420,9 @@ export async function getWrap(athleteId, year) {
     rival: rival && { name: rival.name, races: rival.races, beatYou: rival.beatYou, youBeat: rival.youBeat },
     beatenAtLeastOnce,
     /** Every race added up: the whole season on the clock */
-    secondsRaced: technical ? null : round2(results.reduce((sum, r) => sum + (toSeconds(r.mark) ?? 0), 0)),
+    secondsRaced: technical || combined ? null : round2(results.reduce((sum, r) => sum + (toSeconds(r.mark) ?? 0), 0)),
     /** Jumps and throws: every mark added up */
-    totalDistance: technical ? round2(results.reduce((sum, r) => sum + (r.legal !== false ? (toSeconds(r.mark) ?? 0) : 0), 0)) : null,
+    totalDistance: technical && !combined ? round2(results.reduce((sum, r) => sum + (r.legal !== false ? (toSeconds(r.mark) ?? 0) : 0), 0)) : null,
     bestDay: main.best
       ? {
           mark: main.best.mark,
@@ -385,6 +460,7 @@ export async function getWrap(athleteId, year) {
         wind: r.wind ?? null,
         legal: r.legal !== false,
       })),
+    combined: combined ? combinedSeason(main, results, allResults, athlete.sex) : null,
     archetype: pickArchetype({ races: results.length, personalBests, countries, indoor, outdoor: results.length - indoor, main, sbMonth, technical }),
   }
 

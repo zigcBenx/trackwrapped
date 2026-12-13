@@ -34,6 +34,8 @@ export interface WrapEvent {
   steeple?: SteepleSpec
   /** Seconds of race time from the gun (or the first stride) to the line, the board or the release */
   runTime: number
+  /** A combined event: the race is its last leg (the decathlon's 1500m), the season told in points */
+  combined?: { name: string; final: string }
 }
 
 /** Past one lap: the early laps fly by, the last one's run for real (see the race scene) */
@@ -55,18 +57,33 @@ function distanceRace(key: string, title: string, distance: number, runTime: num
   return { key, kind: 'run', title, distance, bend: true, runTime, ...(steeple ? { steeple } : {}) }
 }
 
+/** The last leg of a combined event, raced like any distance race */
+function combinedRace(key: string, title: string, final: string, distance: number, runTime: number): WrapEvent {
+  return { ...distanceRace(key, title, distance, runTime), combined: { name: key, final } }
+}
+
 const hurdles = (count: number, first: number, spacing: number, height: number): HurdleSpec => ({ count, first, spacing, height })
 
 export function eventFor(discipline: string, sex: 'M' | 'W' | null | undefined): WrapEvent | null {
   const women = sex === 'W'
   // Youth and junior events play as the senior one ("Shot Put (5kg)", "110mH (91.4cm)")
   switch (seniorEvent(discipline)) {
+    // The indoor short sprints run on the 60m's straight
+    case '50m':
+      return { key: '50m', kind: 'run', title: '50M', distance: 50, runTime: 2.8 }
+    case '55m':
+      return { key: '55m', kind: 'run', title: '55M', distance: 55, runTime: 2.9 }
     case '60m':
       return { key: '60m', kind: 'run', title: '60M', distance: 60, runTime: 3.0 }
     case '100m':
       return { key: '100m', kind: 'run', title: '100M', distance: 100, runTime: 3.4 }
     case '200m':
       return { key: '200m', kind: 'run', title: '200M', distance: 200, bend: true, runTime: 4.8 }
+    case '150m':
+      // Off a staggered start on the bend, into the home straight
+      return { key: '150m', kind: 'run', title: '150M', distance: 150, bend: true, runTime: 4.2 }
+    case '300m':
+      return { key: '300m', kind: 'run', title: '300M', distance: 300, bend: true, runTime: 6.2 }
     case '400m':
       return { key: '400m', kind: 'run', title: '400M', distance: 400, bend: true, runTime: 7.2 }
     case '60mH':
@@ -77,6 +94,15 @@ export function eventFor(discipline: string, sex: 'M' | 'W' | null | undefined):
         distance: 60,
         hurdles: women ? hurdles(5, 13, 8.5, 0.838) : hurdles(5, 13.72, 9.14, 1.067),
         runTime: 3.2,
+      }
+    case '55mH':
+      return {
+        key: '55mH',
+        kind: 'run',
+        title: '55MH',
+        distance: 55,
+        hurdles: women ? hurdles(5, 13, 8.5, 0.838) : hurdles(5, 13.72, 9.14, 1.067),
+        runTime: 3.0,
       }
     case '100mH':
       return { key: '100mH', kind: 'run', title: '100MH', distance: 100, hurdles: hurdles(10, 13, 8.5, 0.838), runTime: 3.8 }
@@ -97,6 +123,19 @@ export function eventFor(discipline: string, sex: 'M' | 'W' | null | undefined):
     case 'Triple Jump':
       // The long jump's runway, with the board far back: hop, step and jump come after the one tap
       return { key: 'Triple Jump', kind: 'jump', style: 'tripleJump', title: 'TRIPLE JUMP', distance: 48, runTime: 3.2 }
+    case '300mH':
+      // The 400m hurdles' last seven flights: 50m to the first, 35m between
+      return {
+        key: '300mH',
+        kind: 'run',
+        title: '300MH',
+        distance: 300,
+        bend: true,
+        hurdles: hurdles(7, 50, 35, women ? 0.762 : 0.914),
+        runTime: 6.6,
+      }
+    case '500m':
+      return distanceRace('500m', '500M', 500, 7.8)
     case '600m':
       return distanceRace('600m', '600M', 600, 8.0)
     case '800m':
@@ -108,6 +147,9 @@ export function eventFor(discipline: string, sex: 'M' | 'W' | null | undefined):
     case 'One Mile':
     case 'Mile':
       return distanceRace('Mile', 'THE MILE', 1609, 10.0)
+    case 'Two Miles':
+    case '2 Miles':
+      return distanceRace('Two Miles', 'TWO MILES', 3219, 11.2)
     case '2000m':
       return distanceRace('2000m', '2000M', 2000, 10.4)
     case '3000m':
@@ -136,6 +178,15 @@ export function eventFor(discipline: string, sex: 'M' | 'W' | null | undefined):
     case 'Shot Put':
       // The discus's walk in and spin, in a smaller circle, the shot at the neck
       return { key: 'Shot Put', kind: 'throw', style: 'shot', title: 'SHOT PUT', distance: 5, runTime: 7.3 }
+    // Combined events race their last leg: the decathlon's 1500m, the heptathlon's 800m (indoors, the men's 1000m)
+    case 'Decathlon':
+      return combinedRace('Decathlon', 'DECATHLON', '1500m', 1500, 10.0)
+    case 'Heptathlon':
+      return women ? combinedRace('Heptathlon', 'HEPTATHLON', '800m', 800, 8.6) : combinedRace('Heptathlon', 'HEPTATHLON', '1000m', 1000, 9.2)
+    case 'Pentathlon':
+      return women ? combinedRace('Pentathlon', 'PENTATHLON', '800m', 800, 8.6) : combinedRace('Pentathlon', 'PENTATHLON', '1000m', 1000, 9.2)
+    case 'Octathlon':
+      return combinedRace('Octathlon', 'OCTATHLON', '1000m', 1000, 9.2)
     case 'Hammer Throw':
       // The same walk in and spin, the hammer swinging round in front of you
       return { key: 'Hammer Throw', kind: 'throw', style: 'hammer', title: 'HAMMER', distance: 5, runTime: 7.3 }

@@ -9,7 +9,7 @@ export const config = { matcher: '/(.*)' }
 const COOKIE = 'tw-unlock'
 const DAYS = 30
 /** Reachable without the PIN: link previews and Vercel's own scripts */
-const OPEN = [/^\/og-image\.png$/, /^\/favicon\.ico$/, /^\/wrappedico\.ico$/, /^\/_vercel\//]
+const OPEN = [/^\/og-image\.(?:png|jpg)$/, /^\/favicon\.ico$/, /^\/wrappedico\.ico$/, /^\/_vercel\//]
 
 const pass = () => new Response(null, { headers: { 'x-middleware-next': '1' } })
 

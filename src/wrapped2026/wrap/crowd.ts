@@ -4,7 +4,7 @@ import { hash } from '../intro/math'
 import type { TrackLayout } from '../intro/stadium/layout'
 import { STAND_HIGH, STAND_LOW } from '../intro/stadium/stadium'
 import { NEON_CSS, fitFont } from './draw'
-import type { WrapStats } from './stats'
+import { sbText, type WrapStats } from './stats'
 
 /*
  * The crowd in the stands: thousands of fans as one instanced draw call. Each one is a billboard
@@ -216,7 +216,7 @@ function slogans(stats: WrapStats) {
   const city = stats.bestDay?.city ?? stats.cities[0]
   const list = [
     `GO ${surname}!`,
-    `SB ${stats.seasonBest}\nLET'S GO`,
+    `SB ${sbText(stats).toUpperCase()}\nLET'S GO`,
     'LANE 4\nFAN CLUB',
     stats.nemesis ? `${surnameOf(stats.nemesis.name)}\nWHO?` : 'DIP!!!',
     city ? `${city.toUpperCase()}\nLOVES ${first}` : `${first}\nNO. 1`,

@@ -2,7 +2,7 @@ import { SEASON } from '../../config/season'
 import { drawLogo, logoReady } from '../../brand/logo'
 import { FONT, NEON_CSS } from '../draw'
 import { funFacts } from '../funFacts'
-import type { WrapStats } from '../stats'
+import { inPoints, points as pts, type WrapStats } from '../stats'
 
 /*
  * Shared kit for the photo posters: the season boiled down to the lines a poster needs, the photo
@@ -43,7 +43,7 @@ export interface PosterData {
   sb: string
   /** "11.03s", "7.85m" */
   sbUnit: string
-  unit: 's' | 'm'
+  unit: 's' | 'm' | 'pts'
   field: boolean
   sbCity: string | null
   sbDate: string | null
@@ -102,7 +102,9 @@ export function posterData(stats: WrapStats, reaction: number | null = null): Po
   const parts = stats.athleteName.trim().split(/\s+/)
   const first = parts[0] ?? stats.athleteName
   const last = parts.length > 1 ? parts.slice(1).join(' ') : first
-  const field = stats.kind === 'jump' || stats.kind === 'throw'
+  // Combined events score points: higher wins, like a jump or a throw
+  const scored = inPoints(stats)
+  const field = stats.kind === 'jump' || stats.kind === 'throw' || scored
   const results = stats.results ?? []
   const main = results.filter((r) => r.discipline === stats.discipline)
   // A wind-aided mark (over +2.0 m/s) is shown, as "15.72w", but never counts as a best
@@ -127,7 +129,7 @@ export function posterData(stats: WrapStats, reaction: number | null = null): Po
       progress = {
         first: firstMark.mark,
         best: legal.find((m) => m.value === best)!.mark,
-        delta: field ? `+${gain.toFixed(2)}m` : `−${gain.toFixed(2)}s`,
+        delta: scored ? `+${Math.round(gain)} pts` : field ? `+${gain.toFixed(2)}m` : `−${gain.toFixed(2)}s`,
       }
     }
   }
@@ -145,9 +147,9 @@ export function posterData(stats: WrapStats, reaction: number | null = null): Po
     last,
     country: stats.country ?? '',
     event: stats.discipline,
-    sb: stats.seasonBest,
-    sbUnit: `${stats.seasonBest}${field ? 'm' : 's'}`,
-    unit: field ? 'm' : 's',
+    sb: scored ? pts(stats.seasonBest) : stats.seasonBest,
+    sbUnit: scored ? `${pts(stats.seasonBest)} pts` : `${stats.seasonBest}${field ? 'm' : 's'}`,
+    unit: scored ? 'pts' : field ? 'm' : 's',
     field,
     sbCity: stats.bestDay?.city ?? null,
     sbDate: stats.seasonBestAt?.date ?? stats.bestDay?.date ?? null,

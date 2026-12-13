@@ -15,7 +15,7 @@ import { getCountryFlagUrl, getIsoCode } from '../../wrapped2025/utils/countryFl
  * for every other discipline, see a taste of your season and get told when your game is ready.
  * /?athlete=ID opens an athlete straight away (the wrap sends non-sprinters back here).
  * Under the search: three example wraps to watch, and the live numbers (wraps played, the most
- * watched wraps, the fastest nations off the blocks) from /api/stats.
+ * watched wraps, the fastest reactions, the fastest nations off the blocks) from /api/stats.
  */
 
 interface Picked {
@@ -327,6 +327,24 @@ onMounted(async () => {
               <span class="who-meta">{{ eventName(row.discipline) }}</span>
             </span>
             <span class="score">{{ format(row.views) }}<small>views</small></span>
+          </RouterLink>
+        </li>
+      </ol>
+    </section>
+
+    <section v-if="home?.reactions?.length" class="block">
+      <h2>Fastest reactions</h2>
+      <p class="block-note">The best start to the gun in each athlete's wrap. Tap one to try to beat it</p>
+      <ol class="board">
+        <li v-for="(row, i) in home.reactions" :key="row.id">
+          <RouterLink :to="{ path: '/wrap', query: { athlete: row.id } }">
+            <span class="rank">{{ i + 1 }}</span>
+            <img :src="flag(row.country)" alt="" class="flag" />
+            <span class="who">
+              <span class="who-name">{{ displayName(row.name) }}</span>
+              <span class="who-meta">{{ eventName(row.discipline) }}</span>
+            </span>
+            <span class="score">{{ row.best.toFixed(3) }}<small>sec</small></span>
           </RouterLink>
         </li>
       </ol>

@@ -1,17 +1,13 @@
 import { shallowRef } from 'vue'
-import top4running from '../brand/partners/top4running.svg'
 
 /*
  * Partner preview, for pitching brands: their logo where it would sit in the real thing.
  *   Partner:       the stadium: LED boards, the big screen, and the broadcast bug during the race
  *   Main partner:  the boards, plus "Presented by" on every share card and on the card pack
- * Top4Running is the main partner, everywhere by default. On the dev server, other brands can be
- * previewed for a pitch: add ?partner=freelap (main partner) or ?partner=freelap&tier=partner to any
- * page, ?partner=off for none. It sticks for the tab.
+ * There is no partner live: the site ships with none, and every partner spot stays empty. On the dev
+ * server a brand can be previewed for a pitch: add ?partner=freelap (main partner) or
+ * ?partner=freelap&tier=partner to any page, ?partner=off for none. It sticks for the tab.
  */
-
-/** The live partner */
-const LIVE = { id: 'top4running', name: 'Top4Running', logo: top4running, accent: '#13a1de', role: 'Official partner' }
 
 export type PartnerTier = 'partner' | 'main'
 
@@ -67,7 +63,7 @@ async function load(id: string, tier: PartnerTier, spec: { name: string; logo: s
 }
 
 if (import.meta.env.DEV) {
-  const ask = requested() ?? (new URLSearchParams(location.search).get('partner') === 'off' ? null : { id: LIVE.id, tier: 'main' as const })
+  const ask = requested()
   if (ask) {
     void import('./partnerDemo').then(({ DEMO_PARTNERS }) => {
       const spec = DEMO_PARTNERS[ask.id]
@@ -75,8 +71,6 @@ if (import.meta.env.DEV) {
       return load(ask.id, ask.tier, spec)
     })
   }
-} else {
-  void load(LIVE.id, 'main', LIVE)
 }
 
 /** The logo fitted into a box, centred: aspect kept */

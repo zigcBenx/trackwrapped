@@ -48,6 +48,15 @@ const INTROS: Record<string, DisciplineIntro> = {
       titleAt: 1e9,
     }),
   },
+  // Previews for the less common track events (same scene, other distances)
+  '150m': { label: '150M', tagline: '', create: () => createRace({ distance: 150, bend: true, runTime: 4.2 }) },
+  '300m': { label: '300M', tagline: '', create: () => createRace({ distance: 300, bend: true, runTime: 6.2 }) },
+  '300mh': {
+    label: '300MH',
+    tagline: '',
+    create: () => createRace({ distance: 300, bend: true, runTime: 6.6, hurdles: { count: 7, first: 50, spacing: 35, height: 0.914 } }),
+  },
+  '55mh': { label: '55MH', tagline: '', create: () => createRace({ distance: 55, runTime: 3, hurdles: { ...MEN_HURDLES, count: 5 } }) },
   steeple: {
     label: 'STEEPLE',
     tagline: 'Seven water jumps. One whole season.',

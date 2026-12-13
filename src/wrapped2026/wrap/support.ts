@@ -1,26 +1,35 @@
 import type { Performance } from '../services/worldAthletics'
 
 /*
- * Who can play yet: sprints, hurdles, middle and long distance on the track, the steeplechase, the long,
- * triple and high jump, the vault, and all four throws. Everyone else gets a
+ * Who can play yet: every individual track event from 50m to 10,000m (flat, hurdles and steeple), the long,
+ * triple and high jump, the vault, all four throws, and the combined events. Everyone else gets a
  * "coming soon" with a taste of their own season and a way to be told when it's ready.
  */
 
 /** World Athletics discipline names the wrap plays today (see events.ts for how each is staged) */
 export const PLAYABLE_DISCIPLINES = [
   '60 Metres',
+  '50 Metres',
+  '55 Metres',
   '100 Metres',
   '200 Metres',
+  '150 Metres',
   '400 Metres',
+  '300 Metres',
+  '500 Metres',
   '60 Metres Hurdles',
+  '55 Metres Hurdles',
   '100 Metres Hurdles',
   '110 Metres Hurdles',
   '400 Metres Hurdles',
+  '300 Metres Hurdles',
   '600 Metres',
   '800 Metres',
   '1000 Metres',
   '1500 Metres',
   'One Mile',
+  'Two Miles',
+  '2 Miles',
   '2000 Metres',
   '3000 Metres',
   '5000 Metres',
@@ -35,6 +44,10 @@ export const PLAYABLE_DISCIPLINES = [
   'Discus Throw',
   'Shot Put',
   'Hammer Throw',
+  'Decathlon',
+  'Heptathlon',
+  'Pentathlon',
+  'Octathlon',
 ]
 
 /**
