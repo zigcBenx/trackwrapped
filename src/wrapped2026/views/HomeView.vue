@@ -229,7 +229,7 @@ onMounted(async () => {
         autocomplete="off"
         autocapitalize="words"
         spellcheck="false"
-        placeholder="Type your name, e.g. Žiga Benko"
+        placeholder="Type your name, e.g. Noah Lyles"
         aria-label="Athlete name"
       />
       <span class="spinner" :class="{ on: searching }" aria-hidden="true" />
