@@ -24,10 +24,5 @@
       "source": "/((?!api/).*)",
       "destination": "/index.html"
     }
-  ],
-  "functions": {
-    "api/pro-photo.js": {
-      "maxDuration": 60
-    }
-  }
+  ]
 }

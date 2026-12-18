@@ -17,7 +17,6 @@ import { createPhotoFinish } from '../wrap/photoFinish'
 import { recordPlay, recordReaction } from '../wrap/plays'
 import { readingMs, storyRuns, type Chapter } from '../wrap/story'
 import { funFacts } from '../wrap/funFacts'
-import ProPhotos from './ProPhotos.vue'
 import CardPack from './CardPack.vue'
 import { partner } from '../wrap/partner'
 import CardBack from './CardBack.vue'
@@ -99,8 +98,6 @@ const userPhoto = shallowRef<Photo | null>(null)
 const photoInput = ref<HTMLInputElement>()
 const photoBusy = ref(false)
 /** The AI photo pack sheet: open now, and opened at all */
-const proOpen = ref(false)
-const proOpened = ref(false)
 const photoError = ref('')
 /** The final stadium frame: the posters' backdrop until a photo is added */
 let shareBackground: HTMLCanvasElement | null = null
@@ -653,14 +650,6 @@ async function addPhotoFile(file: File) {
     return
   }
   await applyPhoto(photo)
-}
-
-/** The AI pack's pick goes behind the cards just like a photo of your own */
-function usePro(photo: Photo) {
-  proOpen.value = false
-  photoError.value = ''
-  photoBusy.value = true
-  void applyPhoto(photo)
 }
 
 async function applyPhoto(photo: Photo) {
@@ -1354,7 +1343,6 @@ onBeforeUnmount(() => {
         :photo-error="photoError"
         :target="deckTarget"
         @photo="addPhotoFile"
-        @pro="proOpen = proOpened = true"
         @landed="shareStage = 'deck'"
       />
       <!-- One line on top, the cards, one button: everything else is a quiet row underneath -->
@@ -1426,15 +1414,12 @@ onBeforeUnmount(() => {
             <input ref="photoInput" type="file" accept="image/*" class="photo-input" :disabled="photoBusy" @change="addPhoto" />
             <span>{{ photoBusy ? 'Adding…' : userPhoto ? 'Change photo' : 'Your photo' }}</span>
           </label>
-          <button type="button" class="tool pro" :disabled="photoBusy" @click="proOpen = proOpened = true">✦ Pro photos</button>
           <button type="button" class="tool" :disabled="sharing !== null || printing" @click="shareAll">
             {{ sharing === 'all' ? 'Opening…' : `Share all ${cardsTotal}` }}
           </button>
         </template>
       </div>
     </section>
-    <!-- Kept once opened, so a pack that's made (or on its way) isn't lost by closing the sheet -->
-    <ProPhotos v-if="proOpened" v-show="proOpen" :photo="userPhoto" :discipline="props.stats.discipline" @close="proOpen = false" @use="usePro" />
     <!-- Their own soundtrack: while it plays, the game's chords step aside -->
     <SpotifyDock ref="spotify" :in-game="phase !== 'enter'" @playing="audio.setMusicMode" />
   </div>
@@ -2775,10 +2760,6 @@ p {
   background: none;
   border: 0;
   cursor: pointer;
-}
-
-.tool.pro {
-  color: var(--color-neon);
 }
 
 .tool.busy,

@@ -9,8 +9,9 @@ import { inAppBrowser, openInBrowserUrl } from '../wrap/inApp'
  *   0. Only on Android inside Instagram & co: open it in Chrome (their browser won't start the song)
  *   1. Your walk-out song (tap one and it moves on)
  *   2. Photo finish camera: yes or no (the permission is asked right there, in context)
- *   3. How to play: the taps of the game, one line each with an icon. Enter.
- * Returning players start on step 3 with their choices as small chips they can change.
+ *   3. How to play: one screen per tap, showing the word that flashes up when it's time. Then a recap
+ *      of all of them with the way in.
+ * Returning players start on the recap with their choices as small chips they can change.
  */
 
 const props = defineProps<{
@@ -54,36 +55,117 @@ const rule = props.rule ?? (props.medley ? MEDLEY_RULE : undefined) ?? {
   },
 }[props.kind]
 /*
- * How to play, as a short list: the taps that matter, in the order they come, and the one thing you
- * do in between (read your season). Field events take their words from the event's own rules.
+ * How to play, one screen per tap, in the order they come: what you'll see, what to do, what goes
+ * wrong. Then a recap with the setup chips and the way in. Field events take their words from the
+ * event's own rules.
  */
 type HowIcon = 'gun' | 'season' | 'water' | 'finish' | 'go' | 'target'
+type Tip = {
+  icon: HowIcon
+  title: [string, string]
+  text: string
+  warn?: string
+  /** The word that flashes up in the game when it's time to tap */
+  show?: string
+  tap: boolean
+  /** One line for the recap */
+  recap: string
+  note: string
+}
+/** Line icons on a 24 grid */
+const ICONS: Record<HowIcon, string[]> = {
+  gun: ['M3 8h14l1.5-1.5H21V11h-3.5l-1 2H11l-1 6H6l1-6H3z', 'M11 13l1 2h2'],
+  season: ['M9 3h9a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z', 'M4 7v12a2 2 0 0 0 2 2h10', 'M10.5 9h6M10.5 12.5h4'],
+  water: ['M5 10h14M7 10V6M17 10V6', 'M2 17c2.5 0 2.5-2 5-2s2.5 2 5 2 2.5-2 5-2 2.5 2 5 2'],
+  finish: ['M5 21V3', 'M5 4h14v9H5', 'M5 8.5h14M9.7 4v9M14.3 4v9'],
+  go: ['M4 12h15M13 6l6 6-6 6'],
+  target: ['M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16z', 'M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6z'],
+}
 const capitalise = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
-const howTo = computed(() => {
-  const season = { icon: 'season' as HowIcon, title: 'Relive your season', text: 'The race freezes on your big days. Read, then tap to carry on.', tap: false }
+const tips = computed<Tip[]>(() => {
+  const season: Tip = {
+    icon: 'season',
+    title: ['Then relive', 'your season'],
+    text: 'The race runs by itself and stops on your big days. Read the story, then tap to run on.',
+    tap: false,
+    recap: 'Relive your season',
+    note: 'Read on the big days, tap to run on.',
+  }
   if (props.kind === 'run') {
-    const steps = [
-      { icon: 'gun' as HowIcon, title: 'Tap when the gun fires', text: 'Not before it: that’s a false start.', tap: true },
+    return [
+      {
+        icon: 'gun',
+        title: ['Tap when the', 'gun fires'],
+        text: 'On your marks… set… BANG. Tap anywhere on the screen the moment it goes off.',
+        warn: 'Tap before the gun and it’s a false start.',
+        tap: true,
+        recap: 'Tap when the gun fires',
+        note: 'Not before: that’s a false start.',
+      },
       season,
-      ...(props.steeple ? [{ icon: 'water' as HowIcon, title: 'Tap “Jump!” at the water', text: 'Miss it and you’re going in.', tap: true }] : []),
+      ...(props.steeple
+        ? [
+            {
+              icon: 'water',
+              title: ['Tap at the', 'water jump'],
+              text: 'When “Jump!” flashes up, tap to clear the water.',
+              warn: 'Miss it and you’re going in.',
+              show: 'Jump!',
+              tap: true,
+              recap: 'Tap “Jump!” at the water',
+              note: 'Miss it and you’re going in.',
+            } satisfies Tip,
+          ]
+        : []),
       props.medley
-        ? { icon: 'target' as HowIcon, title: 'Tap “Jump!” on the board', text: 'After the hurdles, the long jump. Too late is a red flag.', tap: true }
-        : { icon: 'finish' as HowIcon, title: 'Tap “Dip!” at the line', text: 'Time it right to win the photo finish.', tap: true },
+        ? {
+            icon: 'target',
+            title: ['Then the', 'long jump'],
+            text: 'After the hurdles you’re on the runway. When “Jump!” flashes up, tap right on the board.',
+            warn: 'Too late and you’re over the board: red flag.',
+            show: 'Jump!',
+            tap: true,
+            recap: 'Tap “Jump!” on the board',
+            note: 'Too late is a red flag.',
+          }
+        : {
+            icon: 'finish',
+            title: ['Tap to dip', 'at the line'],
+            text: 'When “Dip!” flashes up at the finish, tap to lean for the line.',
+            warn: 'Time it right to win the photo finish.',
+            show: 'Dip!',
+            tap: true,
+            recap: 'Tap “Dip!” at the line',
+            note: 'Time it right to win the photo finish.',
+          },
     ]
-    return { headline: [props.steeple ? 'Three taps.' : 'Two taps.', 'One season.'], steps }
   }
   const circle = /circle/i.test(props.rule?.start ?? '')
   const cue = props.rule?.cue ?? (props.kind === 'jump' ? 'Jump!' : 'Throw!')
   const when = props.rule?.note?.replace(/^Then tap again\s*/i, '') ?? ''
-  return {
-    headline: ['Two taps.', 'One season.'],
-    steps: [
-      { icon: 'go' as HowIcon, title: props.rule?.start ?? 'Tap to start', text: circle ? 'You spin by yourself.' : 'The run-up runs itself.', tap: true },
-      season,
-      { icon: 'target' as HowIcon, title: `Tap “${cue}”`, text: `${when ? `${capitalise(when)}. ` : ''}${props.rule?.warn ?? ''}`, tap: true },
-    ],
-  }
+  return [
+    {
+      icon: 'go',
+      title: circle ? ['Tap to step', 'into the circle'] : ['Tap to start', 'your run-up'],
+      text: circle ? 'Tap anywhere when you’re ready. You spin by yourself.' : 'Tap anywhere when you’re ready. The run-up runs itself.',
+      tap: true,
+      recap: props.rule?.start ?? 'Tap to start',
+      note: circle ? 'You spin by yourself.' : 'The run-up runs itself.',
+    },
+    season,
+    {
+      icon: 'target',
+      title: ['Then tap', `“${cue}”`],
+      text: `When “${cue}” flashes up, tap${when ? ` ${when}` : ''}.`,
+      warn: props.rule?.warn,
+      show: cue,
+      tap: true,
+      recap: `Tap “${cue}”`,
+      note: `${when ? `${capitalise(when)}. ` : ''}${props.rule?.warn ?? ''}`,
+    },
+  ]
 })
+const headline = computed(() => [props.steeple ? 'Three taps.' : 'Two taps.', 'One season.'])
 
 const emit = defineEmits<{
   /** A Spotify URI, or null for no music */
@@ -128,6 +210,9 @@ const step = ref(escapeUrl ? 0 : firstStep)
 const steps = escapeUrl ? [0, 1, 2, 3] : [1, 2, 3]
 /** Changing one choice from the last screen goes straight back to it */
 const editing = ref(false)
+/** Which how-to screen is up; past the last one is the recap. Returning players go straight to it */
+const tip = ref(firstStep === 3 ? Number.POSITIVE_INFINITY : 0)
+const current = computed(() => tips.value[Math.min(tip.value, tips.value.length - 1)]!)
 
 const pasting = ref(false)
 const link = ref('')
@@ -259,49 +344,44 @@ async function chooseCamera(yes: boolean) {
       <button type="button" class="text" @click="chooseCamera(false)">No thanks</button>
     </section>
 
-    <!-- 3. How to play -->
+    <!-- 3. How to play, one tap per screen -->
+    <section v-else-if="tip < tips.length" :key="`tip-${tip}`" class="step center tip">
+      <p class="eyebrow">How to play · {{ tip + 1 }} of {{ tips.length }}</p>
+      <div class="demo" :class="current.icon" aria-hidden="true">
+        <span v-if="current.show" class="cue">{{ current.show }}</span>
+        <svg v-else viewBox="0 0 24 24" class="demo-icon"><path v-for="d in ICONS[current.icon]" :key="d" :d="d" /></svg>
+        <span v-if="current.icon === 'gun'" class="bang">BANG!</span>
+        <span v-if="current.icon === 'season'" class="continue"><i />Tap to continue</span>
+        <span v-if="current.tap" class="finger"><span class="ring" /><span class="ring late" /><span class="dot" /></span>
+      </div>
+      <h2>{{ current.title[0] }}<br /><span>{{ current.title[1] }}</span></h2>
+      <p class="lede">{{ current.text }}</p>
+      <p v-if="current.warn" class="warn">{{ current.warn }}</p>
+      <div class="pager" aria-hidden="true">
+        <span v-for="(_, i) in tips" :key="i" :class="{ on: i === tip, done: i < tip }" />
+      </div>
+      <button type="button" class="primary" @click="tip++">Got it</button>
+      <button type="button" class="text" @click="tip = tips.length">Skip</button>
+    </section>
+
+    <!-- The recap, then in -->
     <section v-else key="ready" class="step ready">
       <p class="eyebrow">How to play</p>
-      <h2>{{ howTo.headline[0] }}<br /><span>{{ howTo.headline[1] }}</span></h2>
+      <h2>{{ headline[0] }}<br /><span>{{ headline[1] }}</span></h2>
 
       <ol class="howto">
-        <li v-for="(item, i) in howTo.steps" :key="item.title" :style="{ animationDelay: `${150 + i * 120}ms` }">
+        <li v-for="(item, i) in tips" :key="item.recap" :style="{ animationDelay: `${150 + i * 120}ms` }">
           <span class="howto-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24">
-              <template v-if="item.icon === 'gun'">
-                <path d="M3 8h14l1.5-1.5H21V11h-3.5l-1 2H11l-1 6H6l1-6H3z" />
-                <path d="M11 13l1 2h2" />
-              </template>
-              <template v-else-if="item.icon === 'season'">
-                <rect x="7" y="3" width="13" height="16" rx="2" />
-                <path d="M4 7v12a2 2 0 0 0 2 2h10" />
-                <path d="M10.5 9h6M10.5 12.5h4" />
-              </template>
-              <template v-else-if="item.icon === 'water'">
-                <path d="M5 10h14M7 10V6M17 10V6" />
-                <path d="M2 17c2.5 0 2.5-2 5-2s2.5 2 5 2 2.5-2 5-2 2.5 2 5 2" />
-              </template>
-              <template v-else-if="item.icon === 'finish'">
-                <path d="M5 21V3" />
-                <path d="M5 4h14v9H5" />
-                <path d="M5 8.5h14M9.7 4v9M14.3 4v9" />
-              </template>
-              <template v-else-if="item.icon === 'go'">
-                <path d="M4 12h15M13 6l6 6-6 6" />
-              </template>
-              <template v-else>
-                <circle cx="12" cy="12" r="8" />
-                <circle cx="12" cy="12" r="3" />
-              </template>
-            </svg>
+            <svg viewBox="0 0 24 24"><path v-for="d in ICONS[item.icon]" :key="d" :d="d" /></svg>
           </span>
           <span class="howto-text">
-            <strong>{{ item.title }}</strong>
-            <span>{{ item.text }}</span>
+            <strong>{{ item.recap }}</strong>
+            <span>{{ item.note }}</span>
           </span>
           <span v-if="item.tap" class="howto-tap" aria-hidden="true">Tap</span>
         </li>
       </ol>
+      <button type="button" class="text again" @click="tip = 0">↻ Show me step by step</button>
 
       <div class="setup">
         <button type="button" class="chip" @click="(editing = true), (step = 1)"><span aria-hidden="true">♫</span> {{ songLabel }}</button>
@@ -791,7 +871,204 @@ h2 span {
   }
 }
 
+/* ---- How to play, one tap per screen */
+
+.step.tip {
+  /* The whole height under the dots, the card a little above the middle */
+  grid-row: 2 / -1;
+  padding-bottom: 8vh;
+}
+
+.tip h2 {
+  font-size: clamp(1.9rem, 9.4vw, 2.7rem);
+}
+
+.tip .warn {
+  margin: -4px 0 0;
+  font-weight: 700;
+}
+
+/* A little screen showing what you'll see when it's time, and a finger tapping it */
+.demo {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: min(260px, 72vw);
+  height: 150px;
+  margin-bottom: 4px;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 45%, rgba(125, 255, 30, 0.14), transparent 70%), #050505;
+  border: 1px solid rgba(125, 255, 30, 0.3);
+  border-radius: 22px;
+  animation: how-in 0.45s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+
+.demo-icon {
+  width: 68px;
+  height: 68px;
+  fill: none;
+  stroke: var(--color-neon);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 0 10px rgba(125, 255, 30, 0.6));
+}
+
+.demo.season .demo-icon {
+  margin-bottom: 26px;
+}
+
+.cue {
+  margin: -22px 30px 0 0;
+  font: 900 clamp(2.4rem, 12.5vw, 3.2rem)/1 'Archivo', sans-serif;
+  font-stretch: 112%;
+  text-transform: uppercase;
+  color: var(--color-neon);
+  text-shadow: 0 0 30px rgba(125, 255, 30, 0.8);
+  animation: cue 1.8s ease-in-out infinite;
+}
+
+.bang {
+  position: absolute;
+  top: 16px;
+  left: 18px;
+  padding: 5px 9px;
+  font: 900 0.9rem/1 'Archivo', sans-serif;
+  letter-spacing: 0.06em;
+  color: #000;
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 0 24px #fff;
+  animation: bang 1.8s ease-out infinite;
+}
+
+.continue {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  display: grid;
+  gap: 6px;
+  width: 140px;
+  margin-left: -70px;
+  font: 800 0.62rem/1 'Archivo', sans-serif;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.continue i {
+  height: 3px;
+  background: linear-gradient(var(--color-neon), var(--color-neon)) 0 0 / 0 100% no-repeat, rgba(255, 255, 255, 0.15);
+  border-radius: 2px;
+  animation: fill 2.6s linear infinite;
+}
+
+.finger {
+  position: absolute;
+  right: 4px;
+  bottom: 2px;
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+}
+
+.finger .ring {
+  width: 40px;
+  height: 40px;
+  animation-duration: 1.8s;
+  animation-delay: 0.7s;
+}
+
+.finger .ring.late {
+  animation-delay: 1s;
+}
+
+.finger .dot {
+  width: 22px;
+  height: 22px;
+  background: #fff;
+  box-shadow: 0 0 18px rgba(255, 255, 255, 0.8);
+  animation-duration: 1.8s;
+  animation-delay: 0.7s;
+}
+
+.pager {
+  display: flex;
+  gap: 6px;
+  margin: 4px 0 2px;
+}
+
+.pager span {
+  width: 18px;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 2px;
+  transition: background 0.3s;
+}
+
+.pager .done {
+  background: rgba(125, 255, 30, 0.45);
+}
+
+.pager .on {
+  background: var(--color-neon);
+}
+
+.ready .again {
+  align-self: center;
+  margin-top: -6px;
+  font-size: 0.72rem;
+}
+
+@keyframes cue {
+  0%,
+  30% {
+    opacity: 0.25;
+    transform: scale(0.85);
+  }
+  40%,
+  80% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0.25;
+    transform: scale(0.85);
+  }
+}
+
+@keyframes bang {
+  0%,
+  30% {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+  38% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes fill {
+  to {
+    background-size: 100% 100%;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .demo,
+  .cue,
+  .bang,
+  .continue i,
   .howto li,
   .howto-tap,
   .ring,

@@ -33,7 +33,7 @@ const props = defineProps<{
   /** Where the deck's first card sits on screen, for the landing */
   target: () => DOMRect | null
 }>()
-const emit = defineEmits<{ photo: [file: File]; pro: []; landed: [] }>()
+const emit = defineEmits<{ photo: [file: File]; landed: [] }>()
 
 type Stage = 'guess' | 'photo' | 'pack'
 const stage = ref<Stage>(props.guess ? 'guess' : 'photo')
@@ -375,7 +375,6 @@ onBeforeUnmount(() => {
         <!-- The cards repaint with it meanwhile; one that isn't done yet stays face down a moment longer -->
         <button v-if="photo" type="button" class="go" @click="toPack">Open your pack</button>
         <button v-else type="button" class="skip" @click="toPack">Skip</button>
-        <button type="button" class="ai" @click="emit('pro')">✦ No good photo? Make one with AI</button>
       </section>
 
       <!-- 3. The pack -->
@@ -796,8 +795,7 @@ h2 {
   color: #ff6b6b;
 }
 
-.skip,
-.ai {
+.skip {
   padding: 10px 16px;
   font: 800 0.8rem/1 'Archivo', sans-serif;
   letter-spacing: 0.12em;
@@ -814,11 +812,6 @@ h2 {
   color: #fff;
   border: 1px solid rgba(255, 255, 255, 0.3);
   border-radius: 999px;
-}
-
-.ai {
-  font-size: 0.72rem;
-  color: var(--neon);
 }
 
 /* ---- The pack */
